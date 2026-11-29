@@ -1,0 +1,131 @@
+@import "tailwindcss";
+
+@layer base {
+  /* Clean light mode theme overrides when html has class "light" */
+  html.light {
+    color-scheme: light;
+  }
+
+  html.light body {
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  /* Light mode container and surface overrides */
+  html.light .bg-slate-950 {
+    background-color: #f8fafc !important;
+    color: #0f172a !important;
+  }
+
+  html.light .bg-slate-950\/60,
+  html.light .bg-slate-950\/70,
+  html.light .bg-slate-950\/80 {
+    background-color: #f1f5f9 !important;
+  }
+
+  html.light .bg-slate-900,
+  html.light .bg-slate-900\/80,
+  html.light .bg-slate-900\/90,
+  html.light .bg-slate-900\/95 {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  html.light .bg-slate-900\/40,
+  html.light .bg-slate-900\/50,
+  html.light .bg-slate-900\/60 {
+    background-color: #f8fafc !important;
+  }
+
+  html.light .bg-slate-800,
+  html.light .bg-slate-800\/90,
+  html.light .bg-slate-800\/80,
+  html.light .bg-slate-800\/40 {
+    background-color: #e2e8f0 !important;
+    color: #0f172a !important;
+  }
+
+  html.light .bg-slate-800\/50,
+  html.light .bg-slate-800\/60 {
+    background-color: #e2e8f0 !important;
+  }
+
+  html.light .border-slate-800,
+  html.light .border-slate-800\/80,
+  html.light .border-slate-800\/60,
+  html.light .border-slate-900 {
+    border-color: #cbd5e1 !important;
+  }
+
+  html.light .border-slate-700,
+  html.light .border-slate-700\/80 {
+    border-color: #94a3b8 !important;
+  }
+
+  html.light .divide-slate-800,
+  html.light .divide-slate-800\/60 {
+    border-color: #e2e8f0 !important;
+  }
+
+  /* Text contrast improvements in light mode */
+  html.light .text-white {
+    color: #0f172a !important;
+  }
+
+  html.light .text-slate-100 {
+    color: #0f172a !important;
+  }
+
+  html.light .text-slate-200 {
+    color: #1e293b !important;
+  }
+
+  html.light .text-slate-300 {
+    color: #334155 !important;
+  }
+
+  html.light .text-slate-400 {
+    color: #475569 !important;
+  }
+
+  html.light .text-slate-500 {
+    color: #64748b !important;
+  }
+
+  /* Interactive button states in light mode */
+  html.light .hover\:bg-slate-800:hover {
+    background-color: #e2e8f0 !important;
+  }
+
+  html.light .hover\:bg-slate-900:hover {
+    background-color: #f1f5f9 !important;
+  }
+
+  html.light .hover\:bg-slate-700:hover {
+    background-color: #cbd5e1 !important;
+  }
+
+  /* Input fields in light mode */
+  html.light input,
+  html.light select,
+  html.light textarea {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  /* Table head in light mode */
+  html.light thead.bg-slate-950 {
+    background-color: #f1f5f9 !important;
+    color: #334155 !important;
+  }
+
+  /* SVG chart grid & text styling in light mode */
+  html.light svg line[stroke="#334155"] {
+    stroke: #e2e8f0 !important;
+  }
+
+  html.light svg .fill-slate-500 {
+    fill: #64748b !important;
+  }
+}

@@ -1,0 +1,150 @@
+export type InstrumentType =
+  | 'wind_speed'
+  | 'wind_direction'
+  | 'air_temperature'
+  | 'ground_temperature'
+  | 'barometric_pressure'
+  | 'sunshine'
+  | 'rainfall_24h';
+
+export type InstrumentHealth = 'operational' | 'degraded' | 'fault' | 'offline';
+
+export interface InstrumentConfig {
+  id: string;
+  type: InstrumentType;
+  name: string;
+  sensorModel: string;
+  isBackup: boolean;
+  isActive: boolean; // currently reading and supplying data to station controller
+  health: InstrumentHealth;
+  driverVersion: string;
+  sampleRateHz: number;
+  lastReading: number;
+  unit: string;
+  minRange: number;
+  maxRange: number;
+  errorCount: number;
+  lastCalibrated: string;
+  notes?: string;
+}
+
+export interface PowerSystemState {
+  batteryLevel: number; // 0 - 100%
+  batteryVoltage: number; // 24.0V - 28.8V
+  batteryCapacityAh: number; // e.g. 200 Ah
+  solarInputWatts: number;
+  windTurbineRpm: number;
+  windTurbineWatts: number;
+  windTurbineState: 'generating' | 'feathered_high_wind' | 'low_wind_idle' | 'manual_shutdown';
+  auxiliaryGeneratorWatts: number;
+  auxiliaryGeneratorState: 'standby' | 'running' | 'locked_out_hazard' | 'off';
+  heatingElementsActive: boolean; // anti-icing for instruments
+  totalConsumptionWatts: number;
+  netPowerWatts: number;
+  highWindCutoffThresholdKmh: number; // default 75 km/h
+  isHighWindHazard: boolean;
+}
+
+export interface SatelliteCommunicationState {
+  linkStatus: 'connected' | 'transmitting' | 'searching' | 'degraded' | 'offline';
+  constellation: string; // e.g., "Orbital-MetSat 4B"
+  signalStrengthDbm: number; // e.g., -78 dBm
+  snrDb: number; // Signal to Noise Ratio
+  uplinkFrequencyMhz: number;
+  downlinkFrequencyMhz: number;
+  lastUplinkTimestamp: string;
+  nextPassCountdownSec: number;
+  queuedPackets: number;
+  packetsTransmittedTotal: number;
+  transmissionBitrateKbps: number;
+}
+
+export interface WeatherReadingPoint {
+  timestamp: string;
+  timeLabel: string;
+  airTemperature: number; // °C
+  groundTemperature: number; // °C
+  barometricPressure: number; // hPa
+  windSpeed: number; // km/h
+  windDirection: number; // degrees 0-360
+  windDirectionCardinal: string;
+  sunshineWattsM2: number; // W/m²
+  sunshineHoursAccumulated: number; // hours
+  rainfall24hMm: number; // mm
+  rawSampleCount: number;
+  filteredNoiseCount: number;
+}
+
+export interface SoftwareModule {
+  id: string;
+  name: string;
+  currentVersion: string;
+  availableVersion: string;
+  targetSubsystem: 'instrument_drivers' | 'local_aggregator' | 'power_controller' | 'satellite_telemetry';
+  description: string;
+  lastDeployed: string;
+  status: 'active' | 'upgrading' | 'rollback_ready';
+}
+
+export interface SystemFaultReport {
+  id: string;
+  stationId: string;
+  timestamp: string;
+  subsystem: 'Instruments' | 'Power System' | 'Satellite Comms' | 'Software Runtime';
+  severity: 'critical' | 'warning' | 'info';
+  code: string;
+  message: string;
+  resolved: boolean;
+  autoMitigated: boolean;
+  remediationAction?: string;
+}
+
+export interface WeatherStation {
+  id: string;
+  code: string;
+  name: string;
+  region: string;
+  terrain: 'Alpine Ridge' | 'Arctic Tundra' | 'Taiga Valley' | 'High Desert' | 'Coastal Fjord' | 'Glacier Pass';
+  latitude: number;
+  longitude: number;
+  elevationM: number;
+  installedDate: string;
+  overallStatus: 'normal' | 'warning' | 'critical' | 'maintenance';
+  instruments: InstrumentConfig[];
+  power: PowerSystemState;
+  satellite: SatelliteCommunicationState;
+  latestReading: WeatherReadingPoint;
+  history24h: WeatherReadingPoint[];
+  softwareModules: SoftwareModule[];
+  faults: SystemFaultReport[];
+  localProcessingStats: {
+    samplesProcessedToday: number;
+    outliersFilteredToday: number;
+    bufferOccupancyPercent: number;
+    averageLatencyMs: number;
+  };
+}
+
+export type ActiveSystemTab =
+  | 'station_maintenance'
+  | 'weather_station_edge'
+  | 'data_management_archive'
+  | 'system_admin';
+
+export type UserRole =
+  | 'maintenance_engineer'
+  | 'station_operator'
+  | 'data_manager'
+  | 'system_administrator';
+
+export interface SystemUser {
+  id: string;
+  role: UserRole;
+  roleLabel: string;
+  email: string;
+  title: string;
+  clearanceLevel: string;
+  assignedJurisdiction: string;
+  avatarInitials: string;
+  landingTab: ActiveSystemTab;
+}

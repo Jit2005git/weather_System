@@ -1,0 +1,34 @@
+package com.wis.backend.dto;
+
+public class AuditLogRequest {
+    private String userRole;
+    private String roleLabel;
+    private String email;
+    private String action;
+    private String subsystem;
+    private String status; // SUCCESS, WARN, OVERRIDE
+    private String ipAddress;
+
+    public AuditLogRequest() {}
+
+    public String getUserRole() { return userRole; }
+    public void setUserRole(String userRole) { this.userRole = userRole; }
+
+    public String getRoleLabel() { return roleLabel; }
+    public void setRoleLabel(String roleLabel) { this.roleLabel = roleLabel; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getAction() { return action; }
+    public void setAction(String action) { this.action = action; }
+
+    public String getSubsystem() { return subsystem; }
+    public void setSubsystem(String subsystem) { this.subsystem = subsystem; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+
+    public String getIpAddress() { return ipAddress; }
+    public void setIpAddress(String ipAddress) { this.ipAddress = ipAddress; }
+}

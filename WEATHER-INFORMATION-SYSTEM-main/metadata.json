@@ -1,0 +1,6 @@
+{
+  "name": "Wilderness Weather Information System",
+  "description": "Distributed monitoring, data archiving, and satellite maintenance system for remote wilderness weather stations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

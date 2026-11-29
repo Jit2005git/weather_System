@@ -1,0 +1,119 @@
+package com.wis.backend.controller;
+
+import com.wis.backend.dto.ApiResponse;
+import com.wis.backend.dto.DeployModuleRequest;
+import com.wis.backend.dto.ScenarioRequest;
+import com.wis.backend.dto.SwitchInstrumentRequest;
+import com.wis.backend.model.WeatherStation;
+import com.wis.backend.service.IWeatherStationService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/**
+ * ABSTRACTION & POLYMORPHISM:
+ * REST Controller depending purely on the IWeatherStationService abstraction.
+ */
+@RestController
+@RequestMapping("/api/stations")
+@Tag(name = "Weather Station Telemetry & Edge Operations", description = "Real-time sensor telemetry, instrument switching, power microgrid controls, and satellite uplink sync")
+public class WeatherStationController {
+    private final IWeatherStationService weatherStationService;
+
+    public WeatherStationController(IWeatherStationService weatherStationService) {
+        this.weatherStationService = weatherStationService;
+    }
+
+    @GetMapping
+    @Operation(summary = "Get all weather stations", description = "Retrieves live telemetry and configuration for all active wilderness stations")
+    public ResponseEntity<ApiResponse<List<WeatherStation>>> getAllStations() {
+        return ResponseEntity.ok(ApiResponse.success(weatherStationService.getAllStations()));
+    }
+
+    @GetMapping("/{id}")
+    @Operation(summary = "Get station by ID", description = "Retrieves comprehensive station details, 24h history, active instruments, and faults")
+    public ResponseEntity<ApiResponse<WeatherStation>> getStationById(@PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.success(weatherStationService.getStationById(id)));
+    }
+
+    @PostMapping("/{id}/instruments/switch")
+    @Operation(summary = "Switch active instrument", description = "Switches between primary and secondary backup instruments with automatic fault mitigation")
+    public ResponseEntity<ApiResponse<WeatherStation>> switchInstrument(
+            @PathVariable String id,
+            @RequestBody SwitchInstrumentRequest request) {
+        WeatherStation updated = weatherStationService.switchActiveInstrument(id, request.getInstrumentType(), request.getTargetId());
+        return ResponseEntity.ok(ApiResponse.success("Switched active instrument to " + request.getTargetId(), updated));
+    }
+
+    @PostMapping("/{id}/software/deploy")
+    @Operation(summary = "Deploy software module", description = "Remotely deploys signed patch / update to station subsystem (instrument drivers, power controller, etc.)")
+    public ResponseEntity<ApiResponse<WeatherStation>> deploySoftwareModule(
+            @PathVariable String id,
+            @RequestBody DeployModuleRequest request) {
+        WeatherStation updated = weatherStationService.deploySoftwareModule(id, request.getModuleId());
+        return ResponseEntity.ok(ApiResponse.success("Successfully deployed module " + request.getModuleId() + " via satellite link", updated));
+    }
+
+    @PostMapping("/{id}/power/turbine-brake")
+    @Operation(summary = "Toggle wind turbine brake", description = "Manual override or release of wind turbine aerodynamic feathering brake")
+    public ResponseEntity<ApiResponse<WeatherStation>> toggleTurbineBrake(@PathVariable String id) {
+        WeatherStation updated = weatherStationService.manualTurbineBrakeToggle(id);
+        return ResponseEntity.ok(ApiResponse.success("Turbine state toggled to: " + updated.getPower().getWindTurbineState(), updated));
+    }
+
+    @PostMapping("/{id}/power/heating")
+    @Operation(summary = "Toggle de-icing heating elements", description = "Toggles sub-zero heating elements for instruments and recalculates net power budget")
+    public ResponseEntity<ApiResponse<WeatherStation>> toggleHeating(@PathVariable String id) {
+        WeatherStation updated = weatherStationService.toggleHeatingElements(id);
+        return ResponseEntity.ok(ApiResponse.success("De-icing heating active: " + updated.getPower().isHeatingElementsActive(), updated));
+    }
+
+    @PostMapping("/{id}/satellite/sync")
+    @Operation(summary = "Force satellite burst telemetry sync", description = "Triggers immediate burst downlink/uplink of queued telemetry packets")
+    public ResponseEntity<ApiResponse<WeatherStation>> triggerSatelliteSync(@PathVariable String id) {
+        WeatherStation updated = weatherStationService.triggerSatelliteSync(id);
+        return ResponseEntity.ok(ApiResponse.success("Burst telemetry downlink complete. All packets acknowledged by ground station.", updated));
+    }
+
+    @PostMapping("/{id}/faults/{faultId}/resolve")
+    @Operation(summary = "Resolve diagnostic fault", description = "Marks a hardware or software fault report as resolved")
+    public ResponseEntity<ApiResponse<WeatherStation>> resolveFault(
+            @PathVariable String id,
+            @PathVariable String faultId) {
+        WeatherStation updated = weatherStationService.resolveFault(id, faultId);
+        return ResponseEntity.ok(ApiResponse.success("Fault " + faultId + " marked as resolved.", updated));
+    }
+
+    @PostMapping("/{id}/simulate/scenario")
+    @Operation(summary = "Inject simulation scenario", description = "Injects weather scenarios: high_wind_gale, sensor_failure, blizzard, heatwave, solar_storm")
+    public ResponseEntity<ApiResponse<WeatherStation>> injectScenario(
+            @PathVariable String id,
+            @RequestBody ScenarioRequest request) {
+        WeatherStation updated = weatherStationService.injectScenario(id, request.getScenario());
+        return ResponseEntity.ok(ApiResponse.success("Injected scenario: " + request.getScenario(), updated));
+    }
+
+    @GetMapping(value = "/{id}/export", produces = {MediaType.APPLICATION_JSON_VALUE, "text/csv"})
+    @Operation(summary = "Export 24h station archive", description = "Exports station 24h time-series telemetry in CSV or JSON format via Strategy Pattern")
+    public ResponseEntity<String> exportStationArchive(
+            @PathVariable String id,
+            @RequestParam(defaultValue = "json") String format) {
+        String exported = weatherStationService.exportStationData(id, format);
+        String filename = "weather_station_" + id + "_24h." + format.toLowerCase();
+
+        HttpHeaders headers = new HttpHeaders();
+        if ("csv".equalsIgnoreCase(format)) {
+            headers.setContentType(MediaType.parseMediaType("text/csv"));
+        } else {
+            headers.setContentType(MediaType.APPLICATION_JSON);
+        }
+        headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
+
+        return ResponseEntity.ok().headers(headers).body(exported);
+    }
+}

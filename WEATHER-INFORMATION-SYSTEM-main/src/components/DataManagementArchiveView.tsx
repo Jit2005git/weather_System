@@ -1,0 +1,365 @@
+import React, { useState, useMemo } from 'react';
+import {
+  Database,
+  Search,
+  Download,
+  Filter,
+  MapPin,
+  TrendingUp,
+  CloudRain,
+  Wind,
+  Thermometer,
+  ShieldCheck,
+  Calendar,
+  Layers,
+  ArrowUpRight,
+  BarChart3,
+  Globe
+} from 'lucide-react';
+import { useWeatherSystem } from '../context/WeatherSystemContext';
+import { TelemetryChart } from './TelemetryChart';
+import { WindRose } from './WindRose';
+
+export const DataManagementArchiveView: React.FC = () => {
+  const { stations, selectedStation, setSelectedStationId, exportStationData } = useWeatherSystem();
+
+  const [searchTerm, setSearchTerm] = useState('');
+  const [terrainFilter, setTerrainFilter] = useState<string>('all');
+  const [selectedChartMetric, setSelectedChartMetric] = useState<'temperature' | 'pressure' | 'rain' | 'wind' | 'sunshine'>('temperature');
+
+  // Filter stations
+  const filteredStations = useMemo(() => {
+    return stations.filter((s) => {
+      const matchSearch =
+        s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        s.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        s.region.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchTerrain = terrainFilter === 'all' || s.terrain === terrainFilter;
+      return matchSearch && matchTerrain;
+    });
+  }, [stations, searchTerm, terrainFilter]);
+
+  // Fleet-wide calculations
+  const fleetStats = useMemo(() => {
+    const totalStations = 348; // Government deployment scale as per spec
+    const reportingLive = stations.length;
+    const avgAirTemp = +(stations.reduce((acc, s) => acc + s.latestReading.airTemperature, 0) / stations.length).toFixed(1);
+    const avgGroundTemp = +(stations.reduce((acc, s) => acc + s.latestReading.groundTemperature, 0) / stations.length).toFixed(1);
+    const maxWind = Math.max(...stations.map((s) => s.latestReading.windSpeed));
+    const totalRainMm = +(stations.reduce((acc, s) => acc + s.latestReading.rainfall24hMm, 0)).toFixed(1);
+    const avgPressure = +(stations.reduce((acc, s) => acc + s.latestReading.barometricPressure, 0) / stations.length).toFixed(1);
+    const healthyCount = stations.filter((s) => s.overallStatus === 'normal').length;
+
+    return {
+      totalStations,
+      reportingLive,
+      avgAirTemp,
+      avgGroundTemp,
+      maxWind,
+      totalRainMm,
+      avgPressure,
+      healthyCount
+    };
+  }, [stations]);
+
+  return (
+    <div className="space-y-6">
+      {/* Central Data Management System Header */}
+      <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-indigo-500/10 text-indigo-400 rounded-lg border border-indigo-500/20">
+                <Database className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white tracking-wide">
+                  Central Wilderness Data Management &amp; Archiving System
+                </h2>
+                <p className="text-xs text-slate-400">
+                  National Meteorological Operations Hub collecting, validating, analyzing, and archiving continuous weather streams from all remote stations.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start lg:self-auto">
+            <button
+              id="export-csv-btn"
+              onClick={() => exportStationData(selectedStation.id, 'csv')}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors border border-slate-700 flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Download className="w-3.5 h-3.5 text-cyan-400" />
+              Export CSV
+            </button>
+            <button
+              id="export-json-btn"
+              onClick={() => exportStationData(selectedStation.id, 'json')}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Full Archive (JSON)
+            </button>
+          </div>
+        </div>
+
+        {/* Fleet-wide KPIs & Statistics Banner */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-5 pt-4 border-t border-slate-800/80 text-xs">
+          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
+            <div className="text-slate-400">Wilderness Stations</div>
+            <div className="text-lg font-bold font-mono text-white mt-0.5">
+              {fleetStats.reportingLive}{' '}
+              <span className="text-xs font-normal text-slate-400">/ {fleetStats.totalStations} deployed</span>
+            </div>
+            <div className="text-[10px] text-emerald-400 mt-0.5">
+              {fleetStats.healthyCount}/{fleetStats.reportingLive} Nominal Status
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
+            <div className="text-slate-400">Mean Air Temp</div>
+            <div className="text-lg font-bold font-mono text-cyan-300 mt-0.5">
+              {fleetStats.avgAirTemp} °C
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Ground: {fleetStats.avgGroundTemp} °C</div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
+            <div className="text-slate-400">Peak Wind Gust</div>
+            <div className="text-lg font-bold font-mono text-amber-400 mt-0.5">
+              {fleetStats.maxWind} km/h
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Across all wilderness ridges</div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
+            <div className="text-slate-400">Cumulative 24h Rain</div>
+            <div className="text-lg font-bold font-mono text-blue-400 mt-0.5">
+              {fleetStats.totalRainMm} mm
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Sum across stations</div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
+            <div className="text-slate-400">Mean Pressure</div>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
+              {fleetStats.avgPressure} hPa
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Synoptic scale balance</div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
+            <div className="text-slate-400">Archive Integrity</div>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
+              99.88%
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">CRC64 Validated</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive Wilderness Stations Fleet Map & Grid */}
+      <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Globe className="w-5 h-5 text-cyan-400" />
+            <h3 className="text-base font-bold text-white tracking-wide">
+              Wilderness Geographic Telemetry Network
+            </h3>
+          </div>
+
+          {/* Search and Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search station or region..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-8 pr-3 py-1 bg-slate-950 text-xs rounded-lg border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-48"
+              />
+            </div>
+
+            <select
+              value={terrainFilter}
+              onChange={(e) => setTerrainFilter(e.target.value)}
+              className="py-1 px-2.5 bg-slate-950 text-xs rounded-lg border border-slate-800 text-slate-300 focus:outline-none focus:border-cyan-500"
+            >
+              <option value="all">All Terrains</option>
+              <option value="Alpine Ridge">Alpine Ridge</option>
+              <option value="Arctic Tundra">Arctic Tundra</option>
+              <option value="Taiga Valley">Taiga Valley</option>
+              <option value="Coastal Fjord">Coastal Fjord</option>
+              <option value="High Desert">High Desert</option>
+              <option value="Glacier Pass">Glacier Pass</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Station Cards Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filteredStations.map((stn) => {
+            const isSelected = stn.id === selectedStation.id;
+            const hasCrit = stn.faults.some((f) => !f.resolved && f.severity === 'critical');
+            const hasWarn = stn.faults.some((f) => !f.resolved && f.severity === 'warning');
+
+            return (
+              <div
+                key={stn.id}
+                onClick={() => setSelectedStationId(stn.id)}
+                className={`p-4 rounded-xl border transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-slate-800/90 border-cyan-500 ring-1 ring-cyan-500/40 shadow-md'
+                    : 'bg-slate-950/60 border-slate-800 hover:bg-slate-800/50 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs font-bold text-cyan-400">{stn.code}</span>
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          hasCrit ? 'bg-rose-500 animate-ping' : hasWarn ? 'bg-amber-400' : 'bg-emerald-400'
+                        }`}
+                      ></span>
+                    </div>
+                    <h4 className="text-sm font-semibold text-white mt-0.5">{stn.name}</h4>
+                    <p className="text-[11px] text-slate-400">{stn.region} • {stn.terrain}</p>
+                  </div>
+
+                  <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    {stn.elevationM}m
+                  </span>
+                </div>
+
+                {/* Quick Meteorological Badges */}
+                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-900 text-xs">
+                  <div>
+                    <span className="text-[10px] text-slate-400">Air / Gnd Temp</span>
+                    <div className="font-mono font-bold text-white">
+                      {stn.latestReading.airTemperature}° / {stn.latestReading.groundTemperature}°
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] text-slate-400">Wind</span>
+                    <div className="font-mono font-bold text-slate-200">
+                      {stn.latestReading.windSpeed} <span className="text-[10px] text-slate-400">km/h</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] text-slate-400">24h Rain</span>
+                    <div className="font-mono font-bold text-blue-400">
+                      {stn.latestReading.rainfall24hMm} <span className="text-[10px] text-slate-400">mm</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-2 text-[10px] text-slate-500 flex justify-between items-center">
+                  <span>GPS: {stn.latitude.toFixed(2)}°N, {Math.abs(stn.longitude).toFixed(2)}°W</span>
+                  <span className={isSelected ? 'text-cyan-400 font-semibold' : 'text-slate-400'}>
+                    {isSelected ? 'Currently Selected' : 'Click to Inspect'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Selected Station In-Depth 24-Hour Archive & Analysis */}
+      <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-cyan-400" />
+              <h3 className="text-base font-bold text-white tracking-wide">
+                24-Hour Meteorological Processing &amp; Trend Analysis ({selectedStation.name})
+              </h3>
+            </div>
+            <p className="text-xs text-slate-400">
+              Continuously aggregated records with quality control stamps from data management archiving system.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-lg border border-slate-800">
+            {(
+              [
+                { key: 'temperature', label: 'Air vs Ground' },
+                { key: 'pressure', label: 'Pressure Trend' },
+                { key: 'wind', label: 'Wind Velocity' },
+                { key: 'sunshine', label: 'Solar Irradiance' },
+                { key: 'rain', label: '24h Accumulation' }
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setSelectedChartMetric(tab.key)}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  selectedChartMetric === tab.key
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <TelemetryChart data={selectedStation.history24h} metric={selectedChartMetric} height={250} />
+
+        {/* Tabular 24-Hour Archive Records with Filtering */}
+        <div className="mt-4 pt-4 border-t border-slate-800">
+          <div className="flex items-center justify-between mb-3">
+            <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+              Recent Archival Records Buffer ({selectedStation.history24h.length} Hours Logged)
+            </h4>
+            <span className="text-[11px] font-mono text-slate-400">
+              Station ID: {selectedStation.id} ({selectedStation.code})
+            </span>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-slate-800">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="bg-slate-950/80 text-slate-400 border-b border-slate-800 text-[11px]">
+                <tr>
+                  <th className="py-2.5 px-3">Time</th>
+                  <th className="py-2.5 px-3">Air Temp</th>
+                  <th className="py-2.5 px-3">Ground Temp</th>
+                  <th className="py-2.5 px-3">Pressure</th>
+                  <th className="py-2.5 px-3">Wind Speed</th>
+                  <th className="py-2.5 px-3">Direction</th>
+                  <th className="py-2.5 px-3">Solar Flux</th>
+                  <th className="py-2.5 px-3">24h Rain</th>
+                  <th className="py-2.5 px-3">Quality</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 bg-slate-900/40 text-slate-300">
+                {selectedStation.history24h.slice(-8).reverse().map((row, idx) => (
+                  <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
+                    <td className="py-2 px-3 text-cyan-300 font-semibold">{row.timeLabel}</td>
+                    <td className="py-2 px-3">{row.airTemperature} °C</td>
+                    <td className="py-2 px-3">{row.groundTemperature} °C</td>
+                    <td className="py-2 px-3">{row.barometricPressure} hPa</td>
+                    <td className="py-2 px-3">{row.windSpeed} km/h</td>
+                    <td className="py-2 px-3">{row.windDirection}° ({row.windDirectionCardinal})</td>
+                    <td className="py-2 px-3">{row.sunshineWattsM2} W/m²</td>
+                    <td className="py-2 px-3 text-blue-400">{row.rainfall24hMm} mm</td>
+                    <td className="py-2 px-3">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                        PASS (QC-1)
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
