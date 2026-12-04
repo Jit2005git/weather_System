@@ -6,7 +6,9 @@ import {
   SystemFaultReport,
   InstrumentType,
   SystemUser,
-  UserRole
+  UserRole,
+  LocationSearchResult,
+  CreateStationPayload
 } from '../types/weather';
 import { INITIAL_WEATHER_STATIONS, getCardinalDirection } from '../data/mockStations';
 import { SYSTEM_USERS, INITIAL_AUDIT_LOGS, AuditLogEntry } from '../data/users';
@@ -16,7 +18,9 @@ interface WeatherSystemContextType {
   currentUser: SystemUser | null;
   isAuthenticated: boolean;
   isBackendConnected: boolean;
+  isSyncingWeather: boolean;
   login: (user: SystemUser) => void;
+  loginWithCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   switchUserRole: (role: UserRole) => void;
   auditLogs: AuditLogEntry[];
@@ -34,7 +38,7 @@ interface WeatherSystemContextType {
   theme: 'bright' | 'dark';
   toggleTheme: () => void;
 
-  // Actions required by spec
+  // Actions
   switchActiveInstrument: (stationId: string, instrumentType: InstrumentType, targetId: string) => void;
   deploySoftwareModule: (stationId: string, moduleId: string) => Promise<boolean>;
   manualTurbineBrakeToggle: (stationId: string) => void;
@@ -45,7 +49,11 @@ interface WeatherSystemContextType {
     stationId: string,
     scenario: 'high_wind_gale' | 'sensor_failure' | 'blizzard' | 'heatwave' | 'solar_storm'
   ) => void;
-  exportStationData: (stationId: string, format: 'json' | 'csv') => void;
+  exportStationData: (stationId: string, format: 'json' | 'csv') => Promise<void>;
+  syncLiveWeather: (stationId?: string) => Promise<void>;
+  syncFleetState: () => Promise<void>;
+  searchWeatherLocations: (query: string) => Promise<LocationSearchResult[]>;
+  addLiveStation: (payload: CreateStationPayload) => Promise<WeatherStation | null>;
   systemNotification: { message: string; type: 'info' | 'success' | 'warning' | 'error' } | null;
   clearNotification: () => void;
 }
@@ -58,34 +66,25 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
   const [stations, setStations] = useState<WeatherStation[]>(INITIAL_WEATHER_STATIONS);
   const [selectedStationId, setSelectedStationId] = useState<string>('WS-101');
   const [activeTab, setActiveTab] = useState<ActiveSystemTab>('station_maintenance');
-  const [isSimulating, setIsSimulating] = useState<boolean>(true);
-  const [simulationSpeed, setSimulationSpeed] = useState<number>(1);
+  const [isSimulating, setIsSimulatingState] = useState<boolean>(true);
+  const [simulationSpeed, setSimulationSpeedState] = useState<number>(1);
   const [satellitePassActive, setSatellitePassActive] = useState<boolean>(false);
   const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
+  const [isSyncingWeather, setIsSyncingWeather] = useState<boolean>(false);
   const [systemNotification, setSystemNotification] = useState<{
     message: string;
     type: 'info' | 'success' | 'warning' | 'error';
   } | null>(null);
   const [theme, setTheme] = useState<'bright' | 'dark'>('dark');
 
-  // Synchronize initial fleet state from Java Spring Boot Backend if available
-  useEffect(() => {
-    let mounted = true;
-    async function initFromBackend() {
-      try {
-        const backendStations = await weatherApi.getStations();
-        if (backendStations && backendStations.length > 0 && mounted) {
-          setStations(backendStations);
-          setIsBackendConnected(true);
-          showNotification('Connected to Java Spring Boot Backend (Port 8080)', 'success');
-        }
-      } catch {
-        // Standalone fallback
-      }
-    }
-    initFromBackend();
-    return () => { mounted = false; };
+  const showNotification = useCallback((message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+    setSystemNotification({ message, type });
+    setTimeout(() => {
+      setSystemNotification((current) => (current?.message === message ? null : current));
+    }, 4500);
   }, []);
+
+  const clearNotification = () => setSystemNotification(null);
 
   // Synchronize theme with HTML document element
   useEffect(() => {
@@ -102,14 +101,86 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
     setTheme((prev) => (prev === 'dark' ? 'bright' : 'dark'));
   }, []);
 
-  const showNotification = useCallback((message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
-    setSystemNotification({ message, type });
-    setTimeout(() => {
-      setSystemNotification((current) => (current?.message === message ? null : current));
-    }, 4500);
+  const refreshAuditLogs = useCallback(async () => {
+    const logs = await weatherApi.getAuditLogs('all');
+    if (logs) {
+      setAuditLogs(logs);
+    }
   }, []);
 
-  const clearNotification = () => setSystemNotification(null);
+  const appendLocalAuditLog = useCallback((action: string, subsystem: string, status: 'SUCCESS' | 'WARN' | 'OVERRIDE' = 'SUCCESS') => {
+    const entry: AuditLogEntry = {
+      id: `log-${Date.now().toString().slice(-5)}`,
+      timestamp: `Today, ${new Date().toLocaleTimeString([], { hour12: false })}`,
+      userRole: currentUser?.role || 'system_administrator',
+      roleLabel: currentUser?.roleLabel || 'System Administrator',
+      email: currentUser?.email || 'system.admin@gmail.com',
+      action,
+      subsystem,
+      status,
+      ipAddress: '127.0.0.1'
+    };
+    setAuditLogs((prev) => [entry, ...prev]);
+  }, [currentUser]);
+
+  const updateStationInState = useCallback((updated: WeatherStation) => {
+    setStations((prev) => {
+      const exists = prev.some((s) => s.id === updated.id);
+      if (exists) {
+        return prev.map((s) => (s.id === updated.id ? updated : s));
+      }
+      return [...prev, updated];
+    });
+  }, []);
+
+  // Synchronize initial fleet state from Java Spring Boot Backend if available
+  const syncFleetState = useCallback(async () => {
+    const [backendStations, simStatus, logs] = await Promise.all([
+      weatherApi.getStations(),
+      weatherApi.getSimulationStatus(),
+      weatherApi.getAuditLogs('all')
+    ]);
+
+    if (backendStations && backendStations.length > 0) {
+      setStations(backendStations);
+      setIsBackendConnected(true);
+      if (simStatus) {
+        setIsSimulatingState(simStatus.isSimulating);
+        setSimulationSpeedState(simStatus.simulationSpeed);
+      }
+      if (logs) {
+        setAuditLogs(logs);
+      }
+      showNotification('Fleet state synchronized with Java Spring Boot Backend (Port 8080).', 'success');
+    } else {
+      setIsBackendConnected(false);
+    }
+  }, [showNotification]);
+
+  useEffect(() => {
+    let mounted = true;
+    async function initFromBackend() {
+      const [backendStations, simStatus, logs] = await Promise.all([
+        weatherApi.getStations(),
+        weatherApi.getSimulationStatus(),
+        weatherApi.getAuditLogs('all')
+      ]);
+      if (mounted && backendStations && backendStations.length > 0) {
+        setStations(backendStations);
+        setIsBackendConnected(true);
+        if (simStatus) {
+          setIsSimulatingState(simStatus.isSimulating);
+          setSimulationSpeedState(simStatus.simulationSpeed);
+        }
+        if (logs) {
+          setAuditLogs(logs);
+        }
+        showNotification('Connected to Java Spring Boot Backend & Open-Meteo Live Weather Feed.', 'success');
+      }
+    }
+    initFromBackend();
+    return () => { mounted = false; };
+  }, [showNotification]);
 
   const login = useCallback((user: SystemUser) => {
     setCurrentUser(user);
@@ -117,24 +188,90 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
     showNotification(`Identity verified: Authenticated as ${user.roleLabel}. Landed on ${user.title} workspace.`, 'success');
   }, [showNotification]);
 
+  const loginWithCredentials = useCallback(async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail.endsWith('@gmail.com')) {
+      return { ok: false, error: 'Access is restricted to authorized @gmail.com accounts.' };
+    }
+
+    // Try Java backend authentication first
+    const apiResult = await weatherApi.login(trimmedEmail, password);
+    if (apiResult.ok && apiResult.data?.user) {
+      setIsBackendConnected(true);
+      login(apiResult.data.user);
+      refreshAuditLogs();
+      return { ok: true };
+    }
+    if (apiResult.error) {
+      // Backend explicitly rejected credentials
+      return { ok: false, error: apiResult.error };
+    }
+
+    // Offline fallback if Java backend isn't running
+    const matchedAccount = SYSTEM_USERS.find((u) => u.email.toLowerCase() === trimmedEmail);
+    if (!matchedAccount) {
+      return { ok: false, error: `No authorized role found for Gmail address "${email}".` };
+    }
+    if (password !== matchedAccount.passwordHash) {
+      return { ok: false, error: `Incorrect password for ${matchedAccount.roleLabel}. Expected: ${matchedAccount.passwordHash}` };
+    }
+
+    login(matchedAccount);
+    appendLocalAuditLog(`Authenticated operator session via local gateway`, 'Identity & Access Control', 'SUCCESS');
+    return { ok: true };
+  }, [login, refreshAuditLogs, appendLocalAuditLog]);
+
   const logout = useCallback(() => {
     setCurrentUser(null);
     showNotification('Session terminated. User logged out securely.', 'info');
   }, [showNotification]);
 
-  const switchUserRole = useCallback((role: UserRole) => {
+  const switchUserRole = useCallback(async (role: UserRole) => {
+    if (isBackendConnected) {
+      const switched = await weatherApi.switchRole(role);
+      if (switched) {
+        login(switched);
+        refreshAuditLogs();
+        return;
+      }
+    }
     const targetUser = SYSTEM_USERS.find((u) => u.role === role);
     if (targetUser) {
       login(targetUser);
+      appendLocalAuditLog(`Switched console role to ${targetUser.roleLabel}`, 'Executive Role Switchboard', 'OVERRIDE');
     }
-  }, [login]);
+  }, [isBackendConnected, login, refreshAuditLogs, appendLocalAuditLog]);
+
+  const setIsSimulating = useCallback(async (sim: boolean) => {
+    setIsSimulatingState(sim);
+    if (isBackendConnected) {
+      const res = await weatherApi.toggleSimulation(sim);
+      if (res !== null) {
+        setIsSimulatingState(res);
+      }
+    }
+  }, [isBackendConnected]);
+
+  const setSimulationSpeed = useCallback(async (speed: number) => {
+    setSimulationSpeedState(speed);
+    if (isBackendConnected) {
+      await weatherApi.setSimulationSpeed(speed);
+    }
+  }, [isBackendConnected]);
 
   const selectedStation = stations.find((s) => s.id === selectedStationId) || stations[0];
 
   // Dynamic Reconfiguration: Switch between primary and backup instruments
-  const switchActiveInstrument = useCallback((stationId: string, instrumentType: InstrumentType, targetId: string) => {
-    // Notify Java Backend
-    weatherApi.switchActiveInstrument(stationId, instrumentType, targetId).catch(() => {});
+  const switchActiveInstrument = useCallback(async (stationId: string, instrumentType: InstrumentType, targetId: string) => {
+    if (isBackendConnected) {
+      const updated = await weatherApi.switchActiveInstrument(stationId, instrumentType, targetId);
+      if (updated) {
+        updateStationInState(updated);
+        refreshAuditLogs();
+        showNotification(`Dynamic Reconfiguration: Station ${stationId} cut over to ${targetId}.`, 'success');
+        return;
+      }
+    }
 
     setStations((prevStations) =>
       prevStations.map((station) => {
@@ -150,7 +287,6 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
           return { ...inst, isActive: false };
         });
 
-        // Check if there was an active fault for this instrument and auto-resolve/mitigate it
         const updatedFaults = station.faults.map((f) => {
           if (!f.resolved && f.subsystem === 'Instruments' && f.remediationAction?.toLowerCase().includes('backup')) {
             return { ...f, resolved: true, remediationAction: `Resolved: Switched to backup instrument (${switchedInstrumentName})` };
@@ -158,33 +294,35 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
           return f;
         });
 
-        // Recalculate overall status
         const hasCritical = updatedFaults.some((f) => !f.resolved && f.severity === 'critical');
         const hasWarning = updatedFaults.some((f) => !f.resolved && f.severity === 'warning');
         const overallStatus = hasCritical ? 'critical' : hasWarning ? 'warning' : 'normal';
 
-        return {
-          ...station,
-          instruments: updatedInstruments,
-          faults: updatedFaults,
-          overallStatus
-        };
+        return { ...station, instruments: updatedInstruments, faults: updatedFaults, overallStatus };
       })
     );
 
+    appendLocalAuditLog(`Switched ${instrumentType} on ${stationId} to ${targetId}`, 'Instrumentation Switchboard', 'WARN');
     showNotification(
       `Dynamic Reconfiguration: Station ${stationId} successfully cut over to backup instrument (${targetId}).`,
       'success'
     );
-  }, [showNotification]);
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Dynamic Reconfiguration: Hot-deploy software module replacement
   const deploySoftwareModule = useCallback(async (stationId: string, moduleId: string): Promise<boolean> => {
     showNotification(`Satellite Uplink: Transmitting signed software binary patch for ${moduleId}...`, 'info');
-    weatherApi.deploySoftwareModule(stationId, moduleId).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 900));
 
-    // Simulated satellite deployment latency
-    await new Promise((resolve) => setTimeout(resolve, 1400));
+    if (isBackendConnected) {
+      const updated = await weatherApi.deploySoftwareModule(stationId, moduleId);
+      if (updated) {
+        updateStationInState(updated);
+        refreshAuditLogs();
+        showNotification(`Reconfiguration Verified: Software module ${moduleId} verified via CRC64 and active on ${stationId}.`, 'success');
+        return true;
+      }
+    }
 
     setStations((prevStations) =>
       prevStations.map((station) => {
@@ -200,7 +338,6 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         });
 
-        // Also update corresponding instrument driver versions
         const targetMod = station.softwareModules.find((m) => m.id === moduleId);
         const updatedInstruments = station.instruments.map((inst) => {
           if (targetMod?.targetSubsystem === 'instrument_drivers') {
@@ -230,16 +367,26 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
       })
     );
 
+    appendLocalAuditLog(`Deployed OTA patch ${moduleId} on ${stationId}`, 'OTA Software Reconfiguration', 'SUCCESS');
     showNotification(
       `Reconfiguration Verified: Software module ${moduleId} verified via CRC64 and active on ${stationId}.`,
       'success'
     );
     return true;
-  }, [showNotification]);
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Manual or automatic wind turbine safety brake toggle
-  const manualTurbineBrakeToggle = useCallback((stationId: string) => {
-    weatherApi.toggleTurbineBrake(stationId).catch(() => {});
+  const manualTurbineBrakeToggle = useCallback(async (stationId: string) => {
+    if (isBackendConnected) {
+      const updated = await weatherApi.toggleTurbineBrake(stationId);
+      if (updated) {
+        updateStationInState(updated);
+        refreshAuditLogs();
+        showNotification(`Turbine state updated to: ${updated.power.windTurbineState.replace(/_/g, ' ')}`, 'info');
+        return;
+      }
+    }
+
     setStations((prev) =>
       prev.map((station) => {
         if (station.id !== stationId) return station;
@@ -260,11 +407,21 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       })
     );
-  }, []);
+    appendLocalAuditLog(`Toggled wind turbine safety brake on ${stationId}`, 'Edge Power Microgrid', 'OVERRIDE');
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Toggle de-icing heaters
-  const toggleHeatingElements = useCallback((stationId: string) => {
-    weatherApi.toggleHeating(stationId).catch(() => {});
+  const toggleHeatingElements = useCallback(async (stationId: string) => {
+    if (isBackendConnected) {
+      const updated = await weatherApi.toggleHeating(stationId);
+      if (updated) {
+        updateStationInState(updated);
+        refreshAuditLogs();
+        showNotification(`De-icing heaters ${updated.power.heatingElementsActive ? 'activated' : 'deactivated'} on ${stationId}.`, 'info');
+        return;
+      }
+    }
+
     setStations((prev) =>
       prev.map((station) => {
         if (station.id !== stationId) return station;
@@ -281,13 +438,27 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       })
     );
-  }, []);
+    appendLocalAuditLog(`Toggled de-icing heaters on ${stationId}`, 'Edge Power Microgrid', 'SUCCESS');
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Force Satellite Sync
-  const triggerSatelliteSync = useCallback((stationId: string) => {
-    weatherApi.syncSatellite(stationId).catch(() => {});
+  const triggerSatelliteSync = useCallback(async (stationId: string) => {
     showNotification(`Satellite Maintenance: Initiating burst telemetry downlink on ${stationId}...`, 'info');
     setSatellitePassActive(true);
+
+    if (isBackendConnected) {
+      const [updated] = await Promise.all([
+        weatherApi.syncSatellite(stationId),
+        new Promise((resolve) => setTimeout(resolve, 900))
+      ]);
+      setSatellitePassActive(false);
+      if (updated) {
+        updateStationInState(updated);
+        refreshAuditLogs();
+        showNotification(`Satellite Uplink Complete: All pending packets verified by MetSat ground station.`, 'success');
+        return;
+      }
+    }
 
     setTimeout(() => {
       setStations((prev) =>
@@ -310,13 +481,23 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         })
       );
       setSatellitePassActive(false);
+      appendLocalAuditLog(`Executed satellite burst telemetry sync on ${stationId}`, 'Satellite Ground Uplink', 'SUCCESS');
       showNotification(`Satellite Uplink Complete: All pending packets verified by MetSat ground station.`, 'success');
-    }, 1200);
-  }, [showNotification]);
+    }, 900);
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Resolve fault
-  const resolveFault = useCallback((stationId: string, faultId: string) => {
-    weatherApi.resolveFault(stationId, faultId).catch(() => {});
+  const resolveFault = useCallback(async (stationId: string, faultId: string) => {
+    if (isBackendConnected) {
+      const updated = await weatherApi.resolveFault(stationId, faultId);
+      if (updated) {
+        updateStationInState(updated);
+        refreshAuditLogs();
+        showNotification(`Fault ${faultId} acknowledged and resolved on ${stationId}.`, 'success');
+        return;
+      }
+    }
+
     setStations((prev) =>
       prev.map((station) => {
         if (station.id !== stationId) return station;
@@ -330,18 +511,28 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       })
     );
-  }, []);
+    appendLocalAuditLog(`Resolved diagnostic fault ${faultId} on ${stationId}`, 'Fault Diagnostics', 'SUCCESS');
+    showNotification(`Fault ${faultId} acknowledged and resolved on ${stationId}.`, 'success');
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Simulation scenario injection
   const injectSimulationScenario = useCallback(
-    (stationId: string, scenario: 'high_wind_gale' | 'sensor_failure' | 'blizzard' | 'heatwave' | 'solar_storm') => {
-      weatherApi.injectScenario(stationId, scenario).catch(() => {});
+    async (stationId: string, scenario: 'high_wind_gale' | 'sensor_failure' | 'blizzard' | 'heatwave' | 'solar_storm') => {
+      if (isBackendConnected) {
+        const updated = await weatherApi.injectScenario(stationId, scenario);
+        if (updated) {
+          updateStationInState(updated);
+          refreshAuditLogs();
+          showNotification(`Simulation Event Injected: ${scenario.replace(/_/g, ' ').toUpperCase()} on station ${stationId}.`, 'warning');
+          return;
+        }
+      }
+
       setStations((prev) =>
         prev.map((station) => {
           if (station.id !== stationId) return station;
 
           if (scenario === 'high_wind_gale') {
-            // High wind > 75 km/h triggers generator emergency shutdown
             const galeWind = 89.4;
             const newFault: SystemFaultReport = {
               id: `GALE-${Date.now().toString().slice(-4)}`,
@@ -380,7 +571,6 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
           }
 
           if (scenario === 'sensor_failure') {
-            // Fault on primary wind speed sensor
             const updatedInstruments = station.instruments.map((inst) => {
               if (inst.type === 'wind_speed' && !inst.isBackup) {
                 return {
@@ -475,65 +665,207 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         })
       );
 
+      appendLocalAuditLog(`Injected simulation scenario '${scenario}' on ${stationId}`, 'Simulation Sandbox', 'OVERRIDE');
       showNotification(`Simulation Event Injected: ${scenario.replace(/_/g, ' ').toUpperCase()} on station ${stationId}.`, 'warning');
     },
-    [showNotification]
+    [isBackendConnected, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
   );
 
-  // Periodic simulation loop (updating weather parameters, power calculations, battery charging)
+  // Sync live weather via Java Open-Meteo Weather API integration
+  const syncLiveWeather = useCallback(async (stationId?: string) => {
+    setIsSyncingWeather(true);
+    try {
+      if (isBackendConnected) {
+        if (stationId) {
+          const updated = await weatherApi.syncStationLiveWeather(stationId);
+          if (updated) {
+            updateStationInState(updated);
+            refreshAuditLogs();
+            showNotification(`Live Weather Synced: Updated ${updated.name} from Open-Meteo API.`, 'success');
+            return;
+          }
+        } else {
+          const allUpdated = await weatherApi.syncAllLiveWeather();
+          if (allUpdated && allUpdated.length > 0) {
+            setStations(allUpdated);
+            refreshAuditLogs();
+            showNotification(`Live Weather Synced: Updated all ${allUpdated.length} stations via Open-Meteo API.`, 'success');
+            return;
+          }
+        }
+      }
+
+      // Direct client fallback to Open-Meteo if backend is offline
+      const targets = stationId ? stations.filter((s) => s.id === stationId) : stations;
+      const updatedMap = new Map<string, WeatherStation>();
+
+      await Promise.all(
+        targets.map(async (stn) => {
+          try {
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${stn.latitude}&longitude=${stn.longitude}&current=temperature_2m,surface_pressure,wind_speed_10m,wind_direction_10m,rain,shortwave_radiation&hourly=temperature_2m,soil_temperature_0cm,surface_pressure,wind_speed_10m,wind_direction_10m,shortwave_radiation,rain&past_hours=24&forecast_hours=1&timezone=auto`;
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const json = await res.json();
+            const cur = json.current || {};
+            const hr = json.hourly || {};
+            const times: string[] = hr.time || [];
+            let cumRain = 0;
+            let sunHrs = 0;
+            let soil = stn.latestReading.groundTemperature;
+
+            const history24h: WeatherReadingPoint[] = times.map((t: string, idx: number) => {
+              const air = +(hr.temperature_2m?.[idx] ?? 0).toFixed(1);
+              const gnd = +(hr.soil_temperature_0cm?.[idx] ?? air - 1.5).toFixed(1);
+              soil = gnd;
+              const rad = Math.round(hr.shortwave_radiation?.[idx] ?? 0);
+              cumRain = +(cumRain + (hr.rain?.[idx] ?? 0)).toFixed(1);
+              if (rad >= 120) sunHrs++;
+              const dir = hr.wind_direction_10m?.[idx] ?? 0;
+              return {
+                timestamp: t,
+                timeLabel: t.length >= 16 ? t.slice(11, 16) : t,
+                airTemperature: air,
+                groundTemperature: gnd,
+                barometricPressure: +(hr.surface_pressure?.[idx] ?? 1013.2).toFixed(1),
+                windSpeed: +(hr.wind_speed_10m?.[idx] ?? 0).toFixed(1),
+                windDirection: dir,
+                windDirectionCardinal: getCardinalDirection(dir),
+                sunshineWattsM2: rad,
+                sunshineHoursAccumulated: sunHrs,
+                rainfall24hMm: cumRain,
+                rawSampleCount: 120,
+                filteredNoiseCount: 0
+              };
+            });
+
+            const curDir = cur.wind_direction_10m ?? 0;
+            const latestReading: WeatherReadingPoint = {
+              timestamp: new Date().toISOString(),
+              timeLabel: 'Now',
+              airTemperature: +(cur.temperature_2m ?? stn.latestReading.airTemperature).toFixed(1),
+              groundTemperature: soil,
+              barometricPressure: +(cur.surface_pressure ?? stn.latestReading.barometricPressure).toFixed(1),
+              windSpeed: +(cur.wind_speed_10m ?? stn.latestReading.windSpeed).toFixed(1),
+              windDirection: curDir,
+              windDirectionCardinal: getCardinalDirection(curDir),
+              sunshineWattsM2: Math.round(cur.shortwave_radiation ?? 0),
+              sunshineHoursAccumulated: sunHrs,
+              rainfall24hMm: cumRain,
+              rawSampleCount: 120,
+              filteredNoiseCount: 0
+            };
+
+            updatedMap.set(stn.id, {
+              ...stn,
+              dataSource: 'Open-Meteo Live API',
+              lastWeatherSync: new Date().toISOString(),
+              latestReading,
+              history24h: history24h.length > 0 ? history24h : stn.history24h
+            });
+          } catch {
+            // Skip failed station
+          }
+        })
+      );
+
+      if (updatedMap.size > 0) {
+        setStations((prev) => prev.map((s) => updatedMap.get(s.id) || s));
+        showNotification(`Live Weather Synced: Updated ${updatedMap.size} station(s) from Open-Meteo API.`, 'success');
+      } else {
+        showNotification('Unable to reach Open-Meteo API. Check internet connection.', 'warning');
+      }
+    } finally {
+      setIsSyncingWeather(false);
+    }
+  }, [isBackendConnected, stations, updateStationInState, refreshAuditLogs, showNotification]);
+
+  const searchWeatherLocations = useCallback(async (query: string): Promise<LocationSearchResult[]> => {
+    if (!query || query.trim().length < 2) return [];
+    if (isBackendConnected) {
+      const res = await weatherApi.searchLocations(query);
+      if (res) return res;
+    }
+    try {
+      const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query.trim())}&count=8&language=en&format=json`);
+      const json = await res.json();
+      return json.results || [];
+    } catch {
+      return [];
+    }
+  }, [isBackendConnected]);
+
+  const addLiveStation = useCallback(async (payload: CreateStationPayload): Promise<WeatherStation | null> => {
+    if (isBackendConnected) {
+      const created = await weatherApi.createStation(payload);
+      if (created) {
+        updateStationInState(created);
+        setSelectedStationId(created.id);
+        refreshAuditLogs();
+        showNotification(`Commissioned live station ${created.id}: ${created.name} (${created.dataSource || 'Live API'}).`, 'success');
+        return created;
+      }
+    }
+    showNotification('Java backend must be running to commission new persistent stations.', 'warning');
+    return null;
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, showNotification]);
+
+  // Backend polling loop (when connected) OR local fallback simulation loop (when offline)
   useEffect(() => {
     if (!isSimulating) return;
 
+    const intervalMs = Math.max(800, 2000 / simulationSpeed);
+
+    if (isBackendConnected) {
+      const interval = setInterval(async () => {
+        const [freshStations, freshLogs] = await Promise.all([
+          weatherApi.getStations(),
+          weatherApi.getAuditLogs('all')
+        ]);
+        if (freshStations && freshStations.length > 0) {
+          setStations(freshStations);
+        }
+        if (freshLogs) {
+          setAuditLogs(freshLogs);
+        }
+      }, intervalMs);
+
+      return () => clearInterval(interval);
+    }
+
+    // Offline fallback simulation
     const interval = setInterval(() => {
       setStations((prevStations) =>
         prevStations.map((station) => {
-          // Weather drift
           const windJitter = (Math.random() - 0.49) * 2;
           const currentWind = station.latestReading.windSpeed;
-          let newWind = +(Math.max(1, currentWind + windJitter)).toFixed(1);
+          const newWind = +(Math.max(1, currentWind + windJitter)).toFixed(1);
 
-          // If high wind hazard active but wind dropped below 60 km/h, auto unbrake
           let turbineState = station.power.windTurbineState;
           let isHighWind = station.power.isHighWindHazard;
 
           if (newWind > station.power.highWindCutoffThresholdKmh) {
-            // Cutoff generator to prevent mechanical damage!
             turbineState = 'feathered_high_wind';
             isHighWind = true;
           } else if (isHighWind && newWind < 58) {
-            // Auto resume
             turbineState = 'generating';
             isHighWind = false;
           }
 
-          const windTurbineWatts =
-            turbineState === 'generating'
-              ? Math.min(500, Math.round(newWind * 6.8))
-              : 0;
-          const windTurbineRpm =
-            turbineState === 'generating'
-              ? Math.min(800, Math.round(newWind * 9.2))
-              : 0;
+          const windTurbineWatts = turbineState === 'generating' ? Math.min(500, Math.round(newWind * 6.8)) : 0;
+          const windTurbineRpm = turbineState === 'generating' ? Math.min(800, Math.round(newWind * 9.2)) : 0;
 
-          // Battery charging / discharging calculation
           const netPower = station.power.solarInputWatts + windTurbineWatts - station.power.totalConsumptionWatts;
           const batteryDelta = (netPower / 800) * 0.08;
           const newBatteryLevel = Math.min(100, Math.max(10, +(station.power.batteryLevel + batteryDelta).toFixed(1)));
           const newBatteryVoltage = +(24.0 + (newBatteryLevel / 100) * 4.8).toFixed(1);
 
-          // Pressure subtle drift
           const pressJitter = (Math.random() - 0.5) * 0.2;
           const newPress = +(station.latestReading.barometricPressure + pressJitter).toFixed(1);
-
-          // Temperature subtle drift
           const tempJitter = (Math.random() - 0.5) * 0.1;
           const newAirTemp = +(station.latestReading.airTemperature + tempJitter).toFixed(1);
-
-          // Wind direction subtle drift
           const dirJitter = Math.round((Math.random() - 0.5) * 6);
           const newDir = (station.latestReading.windDirection + dirJitter + 360) % 360;
 
-          // Rain 24h accumulation if raining
           let rainIncrement = 0;
           if (newAirTemp > -5 && station.latestReading.rainfall24hMm > 0 && Math.random() > 0.6) {
             rainIncrement = 0.1;
@@ -551,7 +883,6 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
             rainfall24hMm: newRain
           };
 
-          // Satellite next pass countdown
           const nextPass = station.satellite.nextPassCountdownSec > 1 ? station.satellite.nextPassCountdownSec - 1 : 480;
 
           return {
@@ -578,69 +909,77 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         })
       );
-    }, 2000 / simulationSpeed);
+    }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [isSimulating, simulationSpeed]);
+  }, [isSimulating, simulationSpeed, isBackendConnected]);
 
-  // Export 24h station archive data
+  // Export 24h station archive data (via Java Backend Strategy Pattern when connected)
   const exportStationData = useCallback(
-    (stationId: string, format: 'json' | 'csv') => {
+    async (stationId: string, format: 'json' | 'csv') => {
       const station = stations.find((s) => s.id === stationId);
       if (!station) return;
 
-      let fileData = '';
-      let mimeType = '';
-      let filename = `weather_station_${station.code}_24h_archive.${format}`;
+      const filename = `weather_station_${station.code}_24h_archive.${format}`;
+      const mimeType = format === 'json' ? 'application/json' : 'text/csv';
 
-      if (format === 'json') {
-        fileData = JSON.stringify(
-          {
-            stationMetadata: {
-              id: station.id,
-              code: station.code,
-              name: station.name,
-              coordinates: { lat: station.latitude, lng: station.longitude, elevation: station.elevationM },
-              terrain: station.terrain,
-              exportTimestamp: new Date().toISOString()
+      let fileData: string | null = null;
+      if (isBackendConnected) {
+        fileData = await weatherApi.exportStationArchive(stationId, format);
+        if (fileData) {
+          refreshAuditLogs();
+        }
+      }
+
+      if (!fileData) {
+        if (format === 'json') {
+          fileData = JSON.stringify(
+            {
+              stationMetadata: {
+                id: station.id,
+                code: station.code,
+                name: station.name,
+                coordinates: { lat: station.latitude, lng: station.longitude, elevation: station.elevationM },
+                terrain: station.terrain,
+                exportTimestamp: new Date().toISOString()
+              },
+              currentReading: station.latestReading,
+              history24h: station.history24h,
+              instruments: station.instruments,
+              powerStatus: station.power,
+              activeFaults: station.faults.filter((f) => !f.resolved)
             },
-            currentReading: station.latestReading,
-            history24h: station.history24h,
-            instruments: station.instruments,
-            powerStatus: station.power,
-            activeFaults: station.faults.filter((f) => !f.resolved)
-          },
-          null,
-          2
-        );
-        mimeType = 'application/json';
-      } else {
-        const headers = [
-          'timestamp',
-          'air_temp_c',
-          'ground_temp_c',
-          'baro_press_hpa',
-          'wind_speed_kmh',
-          'wind_dir_deg',
-          'wind_cardinal',
-          'sunshine_w_m2',
-          'rain_24h_mm'
-        ];
-        const rows = station.history24h.map((p) =>
-          [
-            p.timestamp,
-            p.airTemperature,
-            p.groundTemperature,
-            p.barometricPressure,
-            p.windSpeed,
-            p.windDirection,
-            p.windDirectionCardinal,
-            p.sunshineWattsM2,
-            p.rainfall24hMm
-          ].join(',')
-        );
-        fileData = [headers.join(','), ...rows].join('\n');
-        mimeType = 'text/csv';
+            null,
+            2
+          );
+        } else {
+          const headers = [
+            'timestamp',
+            'air_temp_c',
+            'ground_temp_c',
+            'baro_press_hpa',
+            'wind_speed_kmh',
+            'wind_dir_deg',
+            'wind_cardinal',
+            'sunshine_w_m2',
+            'rain_24h_mm'
+          ];
+          const rows = station.history24h.map((p) =>
+            [
+              p.timestamp,
+              p.airTemperature,
+              p.groundTemperature,
+              p.barometricPressure,
+              p.windSpeed,
+              p.windDirection,
+              p.windDirectionCardinal,
+              p.sunshineWattsM2,
+              p.rainfall24hMm
+            ].join(',')
+          );
+          fileData = [headers.join(','), ...rows].join('\n');
+        }
+        appendLocalAuditLog(`Exported 24h archive for ${stationId} (${format.toUpperCase()})`, 'Central Data Archive', 'SUCCESS');
       }
 
       const blob = new Blob([fileData], { type: mimeType });
@@ -655,7 +994,7 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
 
       showNotification(`Archive Exported: ${filename} downloaded successfully.`, 'success');
     },
-    [stations, showNotification]
+    [stations, isBackendConnected, refreshAuditLogs, appendLocalAuditLog, showNotification]
   );
 
   return (
@@ -664,7 +1003,9 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         currentUser,
         isAuthenticated: currentUser !== null,
         isBackendConnected,
+        isSyncingWeather,
         login,
+        loginWithCredentials,
         logout,
         switchUserRole,
         auditLogs,
@@ -689,6 +1030,10 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         resolveFault,
         injectSimulationScenario,
         exportStationData,
+        syncLiveWeather,
+        syncFleetState,
+        searchWeatherLocations,
+        addLiveStation,
         systemNotification,
         clearNotification
       }}

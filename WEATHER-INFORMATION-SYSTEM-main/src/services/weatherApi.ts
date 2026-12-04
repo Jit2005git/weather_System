@@ -1,3 +1,5 @@
+import { CreateStationPayload, LocationSearchResult } from '../types/weather';
+
 const API_BASE = '/api';
 
 export interface ApiResponse<T> {
@@ -22,7 +24,7 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T | 
     }
     const json: ApiResponse<T> = await res.json();
     return json.data;
-  } catch (err) {
+  } catch {
     // If backend is not running or network fails, gracefully return null
     return null;
   }
@@ -36,6 +38,13 @@ export const weatherApi = {
 
   async getStation(id: string) {
     return request<any>(`/stations/${id}`);
+  },
+
+  async createStation(payload: CreateStationPayload) {
+    return request<any>('/stations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   async switchActiveInstrument(stationId: string, instrumentType: string, targetId: string) {
@@ -83,11 +92,56 @@ export const weatherApi = {
     });
   },
 
-  // Auth
-  async login(email: string, password: string) {
-    return request<{ token: string; user: any; message: string }>('/auth/login', {
+  // Live External Weather APIs (Open-Meteo via Java Backend)
+  async syncAllLiveWeather() {
+    return request<any[]>('/weather/sync', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  async syncStationLiveWeather(stationId: string) {
+    return request<any>(`/stations/${stationId}/weather/sync`, {
+      method: 'POST',
+    });
+  },
+
+  async searchLocations(query: string) {
+    return request<LocationSearchResult[]>(`/weather/search?query=${encodeURIComponent(query)}`);
+  },
+
+  async exportStationArchive(stationId: string, format: 'json' | 'csv'): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE}/stations/${stationId}/export?format=${format}`);
+      if (!res.ok) return null;
+      return await res.text();
+    } catch {
+      return null;
+    }
+  },
+
+  // Auth
+  async login(email: string, password: string): Promise<{ ok: boolean; data?: { token: string; user: any; message: string }; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const json: ApiResponse<{ token: string; user: any; message: string }> = await res.json();
+      if (!res.ok || !json.success) {
+        return { ok: false, error: json.message || 'Authentication failed' };
+      }
+      return { ok: true, data: json.data };
+    } catch {
+      // Backend unreachable -> let caller fall back
+      return { ok: false };
+    }
+  },
+
+  async switchRole(role: string) {
+    return request<any>('/auth/switch-role', {
+      method: 'POST',
+      body: JSON.stringify({ role }),
     });
   },
 

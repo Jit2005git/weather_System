@@ -23,7 +23,7 @@ import { SYSTEM_USERS, UserAccountConfig } from '../data/users';
 import { UserRole } from '../types/weather';
 
 export const LoginPage: React.FC = () => {
-  const { login, theme, toggleTheme } = useWeatherSystem();
+  const { loginWithCredentials, theme, toggleTheme } = useWeatherSystem();
 
   const [selectedRole, setSelectedRole] = useState<UserRole>('maintenance_engineer');
   const [emailInput, setEmailInput] = useState<string>('maintenance.engineer@gmail.com');
@@ -43,40 +43,19 @@ export const LoginPage: React.FC = () => {
     setErrorMessage(null);
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-
-    const trimmedEmail = emailInput.trim().toLowerCase();
-
-    // Verify Gmail format requirement
-    if (!trimmedEmail.endsWith('@gmail.com')) {
-      setErrorMessage('Access is restricted to authorized @gmail.com accounts.');
-      return;
-    }
-
-    // Locate the matching role account
-    const matchedAccount = SYSTEM_USERS.find(
-      (u) => u.email.toLowerCase() === trimmedEmail
-    );
-
-    if (!matchedAccount) {
-      setErrorMessage(`No authorized role found for Gmail address "${emailInput}". Please choose one of the authorized role accounts.`);
-      return;
-    }
-
-    // Verify Password accuracy
-    if (passwordInput !== matchedAccount.passwordHash) {
-      setErrorMessage(`Incorrect password for ${matchedAccount.roleLabel}. Expected: ${matchedAccount.passwordHash}`);
-      return;
-    }
-
-    // Credentials verified successfully
     setIsAuthenticating(true);
-    setTimeout(() => {
-      login(matchedAccount);
+
+    try {
+      const result = await loginWithCredentials(emailInput, passwordInput);
+      if (!result.ok) {
+        setErrorMessage(result.error || 'Authentication failed.');
+      }
+    } finally {
       setIsAuthenticating(false);
-    }, 450);
+    }
   };
 
   const handleCopyCredentials = (account: UserAccountConfig) => {

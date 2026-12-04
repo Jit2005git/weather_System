@@ -9,10 +9,12 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -22,7 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * ABSTRACTION & OBSERVER PATTERN:
- * Implements ISimulationService and publishes state changes via StationTelemetryPublisher.
+ * Implements ISimulationService, publishes telemetry state changes,
+ * and schedules periodic live Open-Meteo weather refreshes.
  */
 @Service
 public class SimulationService implements ISimulationService {
@@ -30,20 +33,26 @@ public class SimulationService implements ISimulationService {
 
     private final IStationRepository stationRepository;
     private final StationTelemetryPublisher telemetryPublisher;
+    private final IWeatherStationService weatherStationService;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private ScheduledFuture<?> scheduledTask;
 
     private final AtomicBoolean isSimulating;
     private final AtomicInteger simulationSpeed;
+    private final boolean liveWeatherSyncOnStartup;
 
     public SimulationService(IStationRepository stationRepository,
                              StationTelemetryPublisher telemetryPublisher,
+                             IWeatherStationService weatherStationService,
                              @Value("${wis.simulation.enabled:true}") boolean enabled,
-                             @Value("${wis.simulation.initial-speed:1}") int speed) {
+                             @Value("${wis.simulation.initial-speed:1}") int speed,
+                             @Value("${wis.weather.sync-on-startup:true}") boolean liveWeatherSyncOnStartup) {
         this.stationRepository = stationRepository;
         this.telemetryPublisher = telemetryPublisher;
+        this.weatherStationService = weatherStationService;
         this.isSimulating = new AtomicBoolean(enabled);
         this.simulationSpeed = new AtomicInteger(Math.max(1, speed));
+        this.liveWeatherSyncOnStartup = liveWeatherSyncOnStartup;
     }
 
     @Override
@@ -51,6 +60,28 @@ public class SimulationService implements ISimulationService {
     public synchronized void start() {
         rescheduleTask();
         logger.info("WIS Autonomous Simulation Engine initialized. Active: {}, Speed: {}x", isSimulating.get(), simulationSpeed.get());
+
+        if (liveWeatherSyncOnStartup) {
+            CompletableFuture.runAsync(() -> {
+                try {
+                    weatherStationService.syncAllStationsWithLiveWeather();
+                    logger.info("Initial live Open-Meteo weather API sync completed for all stations.");
+                } catch (Exception e) {
+                    logger.warn("Initial live weather sync skipped: {}", e.getMessage());
+                }
+            });
+        }
+    }
+
+    @Scheduled(fixedDelay = 300000, initialDelay = 300000)
+    public void scheduledLiveWeatherRefresh() {
+        if (liveWeatherSyncOnStartup) {
+            try {
+                weatherStationService.syncAllStationsWithLiveWeather();
+            } catch (Exception e) {
+                logger.warn("Periodic live weather refresh failed: {}", e.getMessage());
+            }
+        }
     }
 
     @Override
@@ -109,30 +140,27 @@ public class SimulationService implements ISimulationService {
 
                 if (reading == null || power == null) continue;
 
-                // Environmental drift
-                double windJitter = (Math.random() - 0.49) * 2.0;
-                double newWind = Math.max(1.0, Math.round((reading.getWindSpeed() + windJitter) * 10.0) / 10.0);
+                // Micro-turbulence drift between live API polls
+                double windJitter = (Math.random() - 0.49) * 1.4;
+                double newWind = Math.max(0.5, Math.round((reading.getWindSpeed() + windJitter) * 10.0) / 10.0);
 
-                // ENCAPSULATION: Automatic hazard protection and recovery
                 if (newWind > power.getHighWindCutoffThresholdKmh()) {
                     power.engageHighWindCutoff();
                 } else if (power.isHighWindHazard() && newWind < 58.0) {
                     power.disengageHighWindCutoff(newWind);
                 }
 
-                // Battery charging dynamics
                 power.updateBatteryState();
 
-                // Atmosphere drift
-                double pressJitter = (Math.random() - 0.5) * 0.2;
+                double pressJitter = (Math.random() - 0.5) * 0.1;
                 double newPress = Math.round((reading.getBarometricPressure() + pressJitter) * 10.0) / 10.0;
                 double tempJitter = (Math.random() - 0.5) * 0.1;
                 double newAirTemp = Math.round((reading.getAirTemperature() + tempJitter) * 10.0) / 10.0;
-                int dirJitter = (int) Math.round((Math.random() - 0.5) * 6.0);
+                int dirJitter = (int) Math.round((Math.random() - 0.5) * 4.0);
                 double newDir = (reading.getWindDirection() + dirJitter + 360) % 360;
 
                 double rainIncrement = 0.0;
-                if (newAirTemp > -5.0 && reading.getRainfall24hMm() > 0.0 && Math.random() > 0.6) {
+                if (newAirTemp > -5.0 && reading.getRainfall24hMm() > 0.0 && Math.random() > 0.7) {
                     rainIncrement = 0.1;
                 }
                 double newRain = Math.round((reading.getRainfall24hMm() + rainIncrement) * 10.0) / 10.0;
@@ -145,6 +173,8 @@ public class SimulationService implements ISimulationService {
                 reading.setWindDirectionCardinal(MockStationDataLoader.getCardinalDirection(newDir));
                 reading.setRainfall24hMm(newRain);
 
+                station.syncInstrumentReadingsFromLatest();
+
                 if (satellite != null) {
                     satellite.decrementCountdown();
                 }
@@ -154,8 +184,6 @@ public class SimulationService implements ISimulationService {
                 }
 
                 stationRepository.save(station);
-
-                // OBSERVER PATTERN: Notify observers of station telemetry update
                 telemetryPublisher.notifyObservers(station);
             }
         } catch (Exception e) {

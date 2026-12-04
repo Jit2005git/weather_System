@@ -14,14 +14,17 @@ import java.util.stream.Collectors;
 
 /**
  * ABSTRACTION & INHERITANCE:
- * Implements IAuthService, validating against UserAccountConfig (which inherits from SystemUser).
+ * Implements IAuthService, validating against UserAccountConfig (which inherits from SystemUser)
+ * and recording login/role-switch events in the audit trail.
  */
 @Service
 public class AuthService implements IAuthService {
     private final IUserRepository userRepository;
+    private final IAuditLogService auditLogService;
 
-    public AuthService(IUserRepository userRepository) {
+    public AuthService(IUserRepository userRepository, IAuditLogService auditLogService) {
         this.userRepository = userRepository;
+        this.auditLogService = auditLogService;
     }
 
     @Override
@@ -43,6 +46,9 @@ public class AuthService implements IAuthService {
         String token = "wis-sec-" + UUID.randomUUID().toString();
         SystemUser publicUser = sanitizeUser(user);
 
+        auditLogService.recordLog(user.getRole(), user.getRoleLabel(), user.getEmail(),
+                "Authenticated operator session via RBAC gateway", "Identity & Access Control", "SUCCESS");
+
         return new LoginResponse(token, publicUser, "Authentication successful. Access granted to " + user.getRoleLabel() + " workspace.");
     }
 
@@ -59,7 +65,11 @@ public class AuthService implements IAuthService {
         if (userOpt.isEmpty()) {
             throw new IllegalArgumentException("Target role not found: " + role);
         }
-        return sanitizeUser(userOpt.get());
+        UserAccountConfig user = userOpt.get();
+        auditLogService.recordLog(user.getRole(), user.getRoleLabel(), user.getEmail(),
+                "Switched active operational console clearance to " + user.getRoleLabel(),
+                "Executive Role Switchboard", "OVERRIDE");
+        return sanitizeUser(user);
     }
 
     private SystemUser sanitizeUser(UserAccountConfig account) {

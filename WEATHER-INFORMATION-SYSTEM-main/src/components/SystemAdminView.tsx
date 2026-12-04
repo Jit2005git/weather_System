@@ -29,7 +29,10 @@ export const SystemAdminView: React.FC = () => {
     currentUser,
     switchUserRole,
     setActiveTab,
-    auditLogs
+    auditLogs,
+    syncFleetState,
+    syncLiveWeather,
+    isSyncingWeather
   } = useWeatherSystem();
 
   const [auditFilter, setAuditFilter] = useState<string>('all');
@@ -85,8 +88,18 @@ export const SystemAdminView: React.FC = () => {
             </div>
 
             <button
+              id="admin-sync-live-weather-btn"
+              onClick={() => syncLiveWeather()}
+              disabled={isSyncingWeather}
+              className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 text-xs font-medium transition-colors border border-cyan-500/40 flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isSyncingWeather ? 'animate-spin' : ''}`} />
+              {isSyncingWeather ? 'Syncing Live API...' : 'Sync Live Weather API'}
+            </button>
+
+            <button
               id="admin-sync-fleet-btn"
-              onClick={() => window.location.reload()}
+              onClick={() => syncFleetState()}
               className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors border border-slate-700 flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
@@ -100,7 +113,7 @@ export const SystemAdminView: React.FC = () => {
           <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
             <div className="text-slate-400">Total Station Fleet</div>
             <div className="text-xl font-bold font-mono text-white mt-0.5">348 Deployed</div>
-            <div className="text-[10px] text-emerald-400 mt-0.5">6 Active Pilot Nodes in Scope</div>
+            <div className="text-[10px] text-emerald-400 mt-0.5">{stations.length} Active Pilot Nodes in Scope</div>
           </div>
 
           <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">

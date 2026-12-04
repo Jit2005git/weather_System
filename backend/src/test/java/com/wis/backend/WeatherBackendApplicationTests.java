@@ -17,6 +17,7 @@ import com.wis.backend.strategy.scenario.WeatherScenarioStrategy;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.TestPropertySource;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
+@TestPropertySource(properties = "wis.weather.sync-on-startup=false")
 class WeatherBackendApplicationTests {
 
     // ABSTRACTION: Injected via Interfaces
@@ -183,5 +185,25 @@ class WeatherBackendApplicationTests {
         assertTrue(observerNotified.get(), "Observer should receive notification of station telemetry");
 
         telemetryPublisher.removeObserver(testObserver);
+    }
+
+    @Test
+    void testApplyLiveWeatherAndSyncInstruments() {
+        WeatherStation station = weatherStationService.getStationById("WS-102");
+        com.wis.backend.model.WeatherReadingPoint livePoint = new com.wis.backend.model.WeatherReadingPoint(
+                "2026-12-04T18:00:00Z", "Now", 18.5, 14.2, 1015.4, 22.0, 180.0, "S", 500.0, 5.5, 1.2, 120, 0);
+
+        station.applyLiveWeather(livePoint, List.of(livePoint), "Open-Meteo Live API");
+
+        assertEquals("Open-Meteo Live API", station.getDataSource());
+        assertNotNull(station.getLastWeatherSync());
+        assertEquals(360.0, station.getPower().getSolarInputWatts());
+
+        double windSensorReading = station.getInstruments().stream()
+                .filter(i -> "wind_speed".equals(i.getType()) && i.isActive())
+                .findFirst()
+                .map(InstrumentConfig::getLastReading)
+                .orElse(-1.0);
+        assertEquals(22.0, windSensorReading);
     }
 }

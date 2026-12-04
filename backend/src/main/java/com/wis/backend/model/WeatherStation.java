@@ -1,5 +1,6 @@
 package com.wis.backend.model;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,6 +21,8 @@ public class WeatherStation {
     private double elevationM;
     private String installedDate;
     private String overallStatus; // normal, warning, critical, maintenance
+    private String dataSource = "Simulated Edge";
+    private String lastWeatherSync;
 
     private List<InstrumentConfig> instruments = new ArrayList<>();
     private PowerSystemState power;
@@ -50,7 +53,6 @@ public class WeatherStation {
             }
         }
 
-        // Auto-mitigate faults for this instrument type
         for (SystemFaultReport fault : this.faults) {
             if (!fault.isResolved() && "Instruments".equalsIgnoreCase(fault.getSubsystem()) &&
                     fault.getRemediationAction() != null &&
@@ -62,6 +64,72 @@ public class WeatherStation {
 
         recomputeOverallStatus();
         return switchedName;
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Applies live meteorological telemetry from an external weather provider
+     * and synchronizes microgrid power and active instrument channels.
+     */
+    public synchronized void applyLiveWeather(WeatherReadingPoint latest,
+                                              List<WeatherReadingPoint> history,
+                                              String providerName) {
+        if (latest != null) {
+            this.latestReading = latest;
+        }
+        if (history != null && !history.isEmpty()) {
+            this.history24h = history;
+        }
+        this.dataSource = providerName != null ? providerName : "Open-Meteo Live API";
+        this.lastWeatherSync = Instant.now().toString();
+
+        if (this.power != null && this.latestReading != null) {
+            double solarWatts = Math.min(850.0, Math.round(this.latestReading.getSunshineWattsM2() * 0.72));
+            this.power.setSolarInputWatts(solarWatts);
+
+            double windSpeed = this.latestReading.getWindSpeed();
+            if (windSpeed > this.power.getHighWindCutoffThresholdKmh()) {
+                this.power.engageHighWindCutoff();
+            } else if (!"manual_shutdown".equals(this.power.getWindTurbineState())) {
+                this.power.disengageHighWindCutoff(windSpeed);
+            }
+
+            if (this.latestReading.getAirTemperature() <= 0.0 && !this.power.isHeatingElementsActive()) {
+                this.power.toggleHeating();
+            }
+            this.power.recalculateNetPower();
+        }
+
+        syncInstrumentReadingsFromLatest();
+        recomputeOverallStatus();
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Keeps each instrument's lastReading synchronized with the station's latest reading.
+     */
+    public synchronized void syncInstrumentReadingsFromLatest() {
+        if (this.latestReading == null || this.instruments == null) {
+            return;
+        }
+        for (InstrumentConfig inst : this.instruments) {
+            String type = inst.getType();
+            if ("wind_speed".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getWindSpeed());
+            } else if ("wind_direction".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getWindDirection());
+            } else if ("air_temperature".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getAirTemperature());
+            } else if ("ground_temperature".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getGroundTemperature());
+            } else if ("barometric_pressure".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getBarometricPressure());
+            } else if ("sunshine".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getSunshineWattsM2());
+            } else if ("rainfall_24h".equalsIgnoreCase(type)) {
+                inst.recordNewReading(this.latestReading.getRainfall24hMm());
+            }
+        }
     }
 
     /**
@@ -127,6 +195,12 @@ public class WeatherStation {
 
     public String getOverallStatus() { return overallStatus; }
     public void setOverallStatus(String overallStatus) { this.overallStatus = overallStatus; }
+
+    public String getDataSource() { return dataSource; }
+    public void setDataSource(String dataSource) { this.dataSource = dataSource; }
+
+    public String getLastWeatherSync() { return lastWeatherSync; }
+    public void setLastWeatherSync(String lastWeatherSync) { this.lastWeatherSync = lastWeatherSync; }
 
     public List<InstrumentConfig> getInstruments() { return instruments; }
     public void setInstruments(List<InstrumentConfig> instruments) { this.instruments = instruments; }

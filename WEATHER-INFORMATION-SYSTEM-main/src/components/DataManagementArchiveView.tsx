@@ -14,18 +14,61 @@ import {
   Layers,
   ArrowUpRight,
   BarChart3,
-  Globe
+  Globe,
+  RefreshCw,
+  PlusCircle
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
+import { LocationSearchResult } from '../types/weather';
 import { TelemetryChart } from './TelemetryChart';
 import { WindRose } from './WindRose';
 
 export const DataManagementArchiveView: React.FC = () => {
-  const { stations, selectedStation, setSelectedStationId, exportStationData } = useWeatherSystem();
+  const {
+    stations,
+    selectedStation,
+    setSelectedStationId,
+    exportStationData,
+    syncLiveWeather,
+    isSyncingWeather,
+    searchWeatherLocations,
+    addLiveStation
+  } = useWeatherSystem();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [terrainFilter, setTerrainFilter] = useState<string>('all');
   const [selectedChartMetric, setSelectedChartMetric] = useState<'temperature' | 'pressure' | 'rain' | 'wind' | 'sunshine'>('temperature');
+  const [locationQuery, setLocationQuery] = useState('');
+  const [locationResults, setLocationResults] = useState<LocationSearchResult[]>([]);
+  const [isSearchingLocations, setIsSearchingLocations] = useState(false);
+
+  const handleLocationSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (locationQuery.trim().length < 2) return;
+    setIsSearchingLocations(true);
+    try {
+      const results = await searchWeatherLocations(locationQuery);
+      setLocationResults(results);
+    } finally {
+      setIsSearchingLocations(false);
+    }
+  };
+
+  const handleAddLocationStation = async (loc: LocationSearchResult) => {
+    const region = [loc.admin1, loc.country].filter(Boolean).join(', ') || 'Global Network';
+    const created = await addLiveStation({
+      name: loc.name,
+      region,
+      terrain: loc.elevation > 1500 ? 'Alpine Ridge' : 'Coastal Fjord',
+      latitude: loc.latitude,
+      longitude: loc.longitude,
+      elevationM: loc.elevation || 0
+    });
+    if (created) {
+      setLocationResults([]);
+      setLocationQuery('');
+    }
+  };
 
   // Filter stations
   const filteredStations = useMemo(() => {
@@ -83,7 +126,16 @@ export const DataManagementArchiveView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start lg:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <button
+              id="archive-sync-live-btn"
+              onClick={() => syncLiveWeather()}
+              disabled={isSyncingWeather}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 text-xs font-medium transition-colors border border-emerald-500/40 flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWeather ? 'animate-spin' : ''}`} />
+              {isSyncingWeather ? 'Syncing All...' : 'Sync All Live Weather'}
+            </button>
             <button
               id="export-csv-btn"
               onClick={() => exportStationData(selectedStation.id, 'csv')}
@@ -196,6 +248,60 @@ export const DataManagementArchiveView: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {/* Add Real-World Weather Station via Open-Meteo Geocoding */}
+        <form onSubmit={handleLocationSearch} className="p-3 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="text-xs">
+              <span className="font-semibold text-white">Commission Live Weather Station (Open-Meteo Geocoding API):</span>{' '}
+              <span className="text-slate-400">Search any real-world city, peak, or region to stream live meteorological data.</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                id="live-location-search-input"
+                type="text"
+                value={locationQuery}
+                onChange={(e) => setLocationQuery(e.target.value)}
+                placeholder="e.g. Reykjavik, Tokyo, Denver..."
+                className="px-3 py-1.5 bg-slate-900 text-xs rounded-lg border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-56"
+              />
+              <button
+                id="live-location-search-btn"
+                type="submit"
+                disabled={isSearchingLocations}
+                className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isSearchingLocations ? 'Searching...' : 'Find Location'}
+              </button>
+            </div>
+          </div>
+
+          {locationResults.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-800">
+              {locationResults.map((loc) => (
+                <div
+                  key={loc.id}
+                  className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">{loc.name}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {[loc.admin1, loc.country].filter(Boolean).join(', ')} ({Math.round(loc.elevation)}m)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAddLocationStation(loc)}
+                    className="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <PlusCircle className="w-3 h-3" />
+                    Add
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </form>
 
         {/* Station Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

@@ -15,7 +15,9 @@ import {
   Sparkles,
   Layers,
   Check,
-  AlertCircle
+  AlertCircle,
+  RefreshCw,
+  Globe
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
 import { WindRose } from './WindRose';
@@ -23,13 +25,17 @@ import { TelemetryChart } from './TelemetryChart';
 
 export const WeatherStationEdgeView: React.FC = () => {
   const {
+    stations,
     selectedStation,
+    setSelectedStationId,
     isSimulating,
     setIsSimulating,
     simulationSpeed,
     setSimulationSpeed,
     injectSimulationScenario,
     triggerSatelliteSync,
+    syncLiveWeather,
+    isSyncingWeather,
     satellitePassActive
   } = useWeatherSystem();
 
@@ -57,7 +63,7 @@ export const WeatherStationEdgeView: React.FC = () => {
       <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
                 {selectedStation.code}
               </span>
@@ -65,7 +71,17 @@ export const WeatherStationEdgeView: React.FC = () => {
                 {selectedStation.name}
               </h2>
               <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
-                {selectedStation.terrain} ({selectedStation.elevationM}m elev)
+                {selectedStation.terrain} ({Math.round(selectedStation.elevationM)}m elev)
+              </span>
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded border flex items-center gap-1 ${
+                  selectedStation.dataSource?.includes('Open-Meteo')
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700'
+                }`}
+              >
+                <Globe className="w-3 h-3" />
+                {selectedStation.dataSource || 'Simulated Edge'}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
@@ -73,8 +89,19 @@ export const WeatherStationEdgeView: React.FC = () => {
             </p>
           </div>
 
-          {/* Real-time Polling & Simulation Controller */}
-          <div className="flex items-center gap-3 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800 self-start lg:self-auto">
+          {/* Real-time Polling, Live Weather API Sync & Simulation Controller */}
+          <div className="flex flex-wrap items-center gap-2.5 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800 self-start lg:self-auto">
+            <button
+              id="edge-sync-live-weather-btn"
+              onClick={() => syncLiveWeather(selectedStation.id)}
+              disabled={isSyncingWeather}
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Fetch real-time temperature, wind, pressure, solar radiation & rainfall from Open-Meteo API"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWeather ? 'animate-spin' : ''}`} />
+              {isSyncingWeather ? 'Syncing API...' : 'Sync Live Weather'}
+            </button>
+
             <button
               id="toggle-simulation-btn"
               onClick={() => setIsSimulating(!isSimulating)}
@@ -107,8 +134,22 @@ export const WeatherStationEdgeView: React.FC = () => {
           </div>
         </div>
 
-        {/* Environmental Event Simulation Sandbox */}
-        <div className="mt-4 pt-4 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
+        {/* Station Switcher + Environmental Event Simulation Sandbox */}
+        <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-400 font-medium mr-1">Station:</span>
+          <select
+            id="edge-station-selector"
+            value={selectedStation.id}
+            onChange={(e) => setSelectedStationId(e.target.value)}
+            className="py-1 px-2.5 bg-slate-950 text-xs rounded-lg border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500 mr-3"
+          >
+            {stations.map((stn) => (
+              <option key={stn.id} value={stn.id}>
+                {stn.id} — {stn.name} ({stn.latestReading.airTemperature}°C)
+              </option>
+            ))}
+          </select>
+
           <span className="text-slate-400 font-medium flex items-center gap-1 mr-1">
             <Sliders className="w-3.5 h-3.5 text-cyan-400" /> Test Edge Scenarios:
           </span>
@@ -360,7 +401,9 @@ export const WeatherStationEdgeView: React.FC = () => {
             <div className="mt-3 p-2.5 rounded-lg bg-slate-950/40 border border-slate-800/60 text-xs space-y-1">
               <div className="flex justify-between text-slate-400">
                 <span>Funnel Heater:</span>
-                <span className="text-amber-400 font-medium">De-icing Active</span>
+                <span className={`font-medium ${selectedStation.power.heatingElementsActive ? 'text-amber-400' : 'text-slate-400'}`}>
+                  {selectedStation.power.heatingElementsActive ? 'De-icing Active' : 'Standby (OFF)'}
+                </span>
               </div>
               <div className="flex justify-between text-slate-400">
                 <span>Resolution:</span>

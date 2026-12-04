@@ -110,6 +110,8 @@ export interface WeatherStation {
   elevationM: number;
   installedDate: string;
   overallStatus: 'normal' | 'warning' | 'critical' | 'maintenance';
+  dataSource?: string;
+  lastWeatherSync?: string;
   instruments: InstrumentConfig[];
   power: PowerSystemState;
   satellite: SatelliteCommunicationState;
@@ -147,4 +149,25 @@ export interface SystemUser {
   assignedJurisdiction: string;
   avatarInitials: string;
   landingTab: ActiveSystemTab;
+}
+
+export interface LocationSearchResult {
+  id: number;
+  name: string;
+  latitude: number;
+  longitude: number;
+  elevation: number;
+  country: string;
+  admin1: string;
+  timezone: string;
+}
+
+export interface CreateStationPayload {
+  code?: string;
+  name: string;
+  region: string;
+  terrain: string;
+  latitude: number;
+  longitude: number;
+  elevationM: number;
 }

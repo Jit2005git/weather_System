@@ -1,6 +1,7 @@
 package com.wis.backend.controller;
 
 import com.wis.backend.dto.ApiResponse;
+import com.wis.backend.dto.CreateStationRequest;
 import com.wis.backend.dto.DeployModuleRequest;
 import com.wis.backend.dto.ScenarioRequest;
 import com.wis.backend.dto.SwitchInstrumentRequest;
@@ -39,6 +40,20 @@ public class WeatherStationController {
     @Operation(summary = "Get station by ID", description = "Retrieves comprehensive station details, 24h history, active instruments, and faults")
     public ResponseEntity<ApiResponse<WeatherStation>> getStationById(@PathVariable String id) {
         return ResponseEntity.ok(ApiResponse.success(weatherStationService.getStationById(id)));
+    }
+
+    @PostMapping
+    @Operation(summary = "Add new weather station", description = "Provisions a new weather station at given GPS coordinates and immediately fetches live weather data")
+    public ResponseEntity<ApiResponse<WeatherStation>> createStation(@RequestBody CreateStationRequest request) {
+        WeatherStation created = weatherStationService.createStation(request);
+        return ResponseEntity.ok(ApiResponse.success("Commissioned weather station " + created.getId() + " (" + created.getName() + ")", created));
+    }
+
+    @PostMapping("/{id}/weather/sync")
+    @Operation(summary = "Sync station with live weather API", description = "Fetches real-time Open-Meteo temperature, wind, pressure, solar radiation, and rainfall for this station")
+    public ResponseEntity<ApiResponse<WeatherStation>> syncStationWeather(@PathVariable String id) {
+        WeatherStation updated = weatherStationService.syncStationWithLiveWeather(id);
+        return ResponseEntity.ok(ApiResponse.success("Synchronized live weather telemetry for " + updated.getName(), updated));
     }
 
     @PostMapping("/{id}/instruments/switch")
