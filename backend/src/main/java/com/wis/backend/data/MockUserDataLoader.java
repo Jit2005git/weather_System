@@ -27,13 +27,26 @@ public class MockUserDataLoader {
         users.add(new UserAccountConfig(
                 "role_station_oper",
                 "station_operator",
-                "Weather Station Operator",
+                "Weather Station Operator (North & West)",
                 "weather.operator@gmail.com",
                 "Operator@123",
-                "Senior Weather Station Edge Operator",
+                "Arjun Mehta — North & West Zone Operator",
                 "LEVEL-2 (Sensor Control & Field Operations)",
-                "Western Cordillera & Arctic Stations",
+                "North, West, Central & Himalayan India Stations",
                 "SO",
+                "weather_station_edge"
+        ));
+
+        users.add(new UserAccountConfig(
+                "role_station_oper_east",
+                "station_operator",
+                "Weather Station Operator (East & South)",
+                "operator.east@gmail.com",
+                "Operator2@123",
+                "Priya Nair — East, NE & South Zone Operator",
+                "LEVEL-2 (Sensor Control & Field Operations)",
+                "East, Northeast, South & Island India Stations",
+                "OE",
                 "weather_station_edge"
         ));
 

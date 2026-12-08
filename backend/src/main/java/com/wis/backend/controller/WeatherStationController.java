@@ -3,9 +3,12 @@ package com.wis.backend.controller;
 import com.wis.backend.dto.ApiResponse;
 import com.wis.backend.dto.CreateStationRequest;
 import com.wis.backend.dto.DeployModuleRequest;
+import com.wis.backend.dto.EditStationDataRequest;
 import com.wis.backend.dto.ScenarioRequest;
 import com.wis.backend.dto.SwitchInstrumentRequest;
+import com.wis.backend.model.SystemUser;
 import com.wis.backend.model.WeatherStation;
+import com.wis.backend.service.IAuthService;
 import com.wis.backend.service.IWeatherStationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -15,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * ABSTRACTION & POLYMORPHISM:
@@ -25,9 +29,11 @@ import java.util.List;
 @Tag(name = "Weather Station Telemetry & Edge Operations", description = "Real-time sensor telemetry, instrument switching, power microgrid controls, and satellite uplink sync")
 public class WeatherStationController {
     private final IWeatherStationService weatherStationService;
+    private final IAuthService authService;
 
-    public WeatherStationController(IWeatherStationService weatherStationService) {
+    public WeatherStationController(IWeatherStationService weatherStationService, IAuthService authService) {
         this.weatherStationService = weatherStationService;
+        this.authService = authService;
     }
 
     @GetMapping
@@ -44,9 +50,37 @@ public class WeatherStationController {
 
     @PostMapping
     @Operation(summary = "Add new weather station", description = "Provisions a new weather station at given GPS coordinates and immediately fetches live weather data")
-    public ResponseEntity<ApiResponse<WeatherStation>> createStation(@RequestBody CreateStationRequest request) {
-        WeatherStation created = weatherStationService.createStation(request);
+    public ResponseEntity<ApiResponse<WeatherStation>> createStation(
+            @RequestBody CreateStationRequest request,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        SystemUser actor = authService.resolveActor(authHeader, userEmail);
+        WeatherStation created = weatherStationService.createStation(request, actor);
         return ResponseEntity.ok(ApiResponse.success("Commissioned weather station " + created.getId() + " (" + created.getName() + ")", created));
+    }
+
+    @RequestMapping(value = "/{id}/data", method = {RequestMethod.PATCH, RequestMethod.PUT})
+    @Operation(summary = "Edit station telemetry & metadata", description = "Permits editing station meteorological data STRICTLY by the Weather Station Operator assigned to that station")
+    public ResponseEntity<ApiResponse<WeatherStation>> editStationData(
+            @PathVariable String id,
+            @RequestBody EditStationDataRequest request,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        SystemUser actor = authService.resolveActor(authHeader, userEmail);
+        WeatherStation updated = weatherStationService.editStationData(id, request, actor);
+        return ResponseEntity.ok(ApiResponse.success("Telemetry data updated by assigned operator for " + updated.getName(), updated));
+    }
+
+    @PatchMapping("/{id}/operator")
+    @Operation(summary = "Reassign station operator ownership", description = "Allows System Administrator to assign which Weather Station Operator owns this station")
+    public ResponseEntity<ApiResponse<WeatherStation>> reassignStationOperator(
+            @PathVariable String id,
+            @RequestBody Map<String, String> payload,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        SystemUser actor = authService.resolveActor(authHeader, userEmail);
+        WeatherStation updated = weatherStationService.reassignStationOperator(id, payload.get("operatorEmail"), actor);
+        return ResponseEntity.ok(ApiResponse.success("Reassigned " + updated.getName() + " to " + updated.getAssignedOperatorEmail(), updated));
     }
 
     @PostMapping("/{id}/weather/sync")

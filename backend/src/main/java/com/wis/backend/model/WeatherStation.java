@@ -1,5 +1,8 @@
 package com.wis.backend.model;
 
+import com.wis.backend.data.MockStationDataLoader;
+import com.wis.backend.dto.EditStationDataRequest;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +28,9 @@ public class WeatherStation {
     private String overallStatus; // normal, warning, critical, maintenance
     private String dataSource = "Simulated Edge";
     private String lastWeatherSync;
+    private String assignedOperatorId;
+    private String assignedOperatorEmail;
+    private String assignedOperatorName;
 
     private List<InstrumentConfig> instruments = new ArrayList<>();
     private PowerSystemState power;
@@ -113,6 +119,125 @@ public class WeatherStation {
 
             if (this.latestReading.getAirTemperature() <= 0.0 && !this.power.isHeatingElementsActive()) {
                 this.power.toggleHeating();
+            }
+            this.power.recalculateNetPower();
+        }
+
+        syncInstrumentReadingsFromLatest();
+        recomputeOverallStatus();
+    }
+
+    /**
+     * ENCAPSULATION & ACCESS CONTROL:
+     * Returns true ONLY if the supplied user is a Weather Station Operator AND explicitly
+     * assigned to this weather station ("the operator whose work this is").
+     */
+    public boolean isAssignedToOperator(SystemUser user) {
+        if (user == null || !"station_operator".equalsIgnoreCase(user.getRole())) {
+            return false;
+        }
+        boolean emailMatch = this.assignedOperatorEmail != null && user.getEmail() != null
+                && this.assignedOperatorEmail.equalsIgnoreCase(user.getEmail().trim());
+        boolean idMatch = this.assignedOperatorId != null && user.getId() != null
+                && this.assignedOperatorId.equalsIgnoreCase(user.getId().trim());
+        return emailMatch || idMatch;
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Applies operator-verified manual telemetry & metadata edits with physical range validation.
+     */
+    public synchronized void updateOperatorTelemetry(EditStationDataRequest req, String operatorLabel) {
+        if (req == null) {
+            throw new IllegalArgumentException("Edit request payload is required.");
+        }
+        if (this.latestReading == null) {
+            this.latestReading = new WeatherReadingPoint(Instant.now().toString(), "Now",
+                    20.0, 18.0, 1013.0, 10.0, 180.0, "S", 250.0, 4.0, 0.0, 120, 0);
+        }
+
+        if (req.getName() != null && !req.getName().trim().isEmpty()) {
+            this.name = req.getName().trim();
+        }
+        if (req.getTerrain() != null && !req.getTerrain().trim().isEmpty()) {
+            this.terrain = req.getTerrain().trim();
+        }
+        if (req.getElevationM() != null) {
+            if (req.getElevationM() < -50 || req.getElevationM() > 9000) {
+                throw new IllegalArgumentException("Elevation must be between -50 m and 9000 m.");
+            }
+            this.elevationM = req.getElevationM();
+        }
+
+        if (req.getAirTemperature() != null) {
+            double val = req.getAirTemperature();
+            if (val < -80.0 || val > 70.0) {
+                throw new IllegalArgumentException("Air temperature must be within [-80.0, 70.0] C.");
+            }
+            this.latestReading.setAirTemperature(Math.round(val * 10.0) / 10.0);
+        }
+        if (req.getGroundTemperature() != null) {
+            double val = req.getGroundTemperature();
+            if (val < -80.0 || val > 85.0) {
+                throw new IllegalArgumentException("Ground temperature must be within [-80.0, 85.0] C.");
+            }
+            this.latestReading.setGroundTemperature(Math.round(val * 10.0) / 10.0);
+        }
+        if (req.getBarometricPressure() != null) {
+            double val = req.getBarometricPressure();
+            if (val < 500.0 || val > 1100.0) {
+                throw new IllegalArgumentException("Barometric pressure must be within [500.0, 1100.0] hPa.");
+            }
+            this.latestReading.setBarometricPressure(Math.round(val * 10.0) / 10.0);
+        }
+        if (req.getWindSpeed() != null) {
+            double val = req.getWindSpeed();
+            if (val < 0.0 || val > 250.0) {
+                throw new IllegalArgumentException("Wind speed must be within [0.0, 250.0] km/h.");
+            }
+            this.latestReading.setWindSpeed(Math.round(val * 10.0) / 10.0);
+        }
+        if (req.getWindDirection() != null) {
+            double dir = ((req.getWindDirection() % 360.0) + 360.0) % 360.0;
+            this.latestReading.setWindDirection(Math.round(dir));
+            this.latestReading.setWindDirectionCardinal(MockStationDataLoader.getCardinalDirection(dir));
+        }
+        if (req.getSunshineWattsM2() != null) {
+            double val = req.getSunshineWattsM2();
+            if (val < 0.0 || val > 1500.0) {
+                throw new IllegalArgumentException("Solar irradiance must be within [0.0, 1500.0] W/m2.");
+            }
+            this.latestReading.setSunshineWattsM2(Math.round(val));
+        }
+        if (req.getRainfall24hMm() != null) {
+            double val = req.getRainfall24hMm();
+            if (val < 0.0 || val > 1200.0) {
+                throw new IllegalArgumentException("24h rainfall must be within [0.0, 1200.0] mm.");
+            }
+            this.latestReading.setRainfall24hMm(Math.round(val * 10.0) / 10.0);
+        }
+
+        String nowIso = Instant.now().toString();
+        this.latestReading.setTimestamp(nowIso);
+        this.latestReading.setTimeLabel("Edited");
+        this.lastWeatherSync = nowIso;
+        String suffix = (req.getCalibrationNote() != null && !req.getCalibrationNote().isBlank())
+                ? " - " + req.getCalibrationNote().trim()
+                : "";
+        this.dataSource = "Operator Edited (" + operatorLabel + suffix + ")";
+
+        if (this.history24h != null && !this.history24h.isEmpty()) {
+            this.history24h.set(this.history24h.size() - 1, this.latestReading);
+        }
+
+        if (this.power != null) {
+            double solarWatts = Math.min(850.0, Math.round(this.latestReading.getSunshineWattsM2() * 0.72));
+            this.power.setSolarInputWatts(solarWatts);
+            double windSpeed = this.latestReading.getWindSpeed();
+            if (windSpeed > this.power.getHighWindCutoffThresholdKmh()) {
+                this.power.engageHighWindCutoff();
+            } else if (!"manual_shutdown".equals(this.power.getWindTurbineState())) {
+                this.power.disengageHighWindCutoff(windSpeed);
             }
             this.power.recalculateNetPower();
         }
@@ -224,6 +349,15 @@ public class WeatherStation {
 
     public String getLastWeatherSync() { return lastWeatherSync; }
     public void setLastWeatherSync(String lastWeatherSync) { this.lastWeatherSync = lastWeatherSync; }
+
+    public String getAssignedOperatorId() { return assignedOperatorId; }
+    public void setAssignedOperatorId(String assignedOperatorId) { this.assignedOperatorId = assignedOperatorId; }
+
+    public String getAssignedOperatorEmail() { return assignedOperatorEmail; }
+    public void setAssignedOperatorEmail(String assignedOperatorEmail) { this.assignedOperatorEmail = assignedOperatorEmail; }
+
+    public String getAssignedOperatorName() { return assignedOperatorName; }
+    public void setAssignedOperatorName(String assignedOperatorName) { this.assignedOperatorName = assignedOperatorName; }
 
     public List<InstrumentConfig> getInstruments() { return instruments; }
     public void setInstruments(List<InstrumentConfig> instruments) { this.instruments = instruments; }

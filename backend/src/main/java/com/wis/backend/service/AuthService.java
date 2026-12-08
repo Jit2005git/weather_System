@@ -8,8 +8,10 @@ import com.wis.backend.repository.IUserRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -21,6 +23,7 @@ import java.util.stream.Collectors;
 public class AuthService implements IAuthService {
     private final IUserRepository userRepository;
     private final IAuditLogService auditLogService;
+    private final Map<String, String> activeSessions = new ConcurrentHashMap<>();
 
     public AuthService(IUserRepository userRepository, IAuditLogService auditLogService) {
         this.userRepository = userRepository;
@@ -44,6 +47,7 @@ public class AuthService implements IAuthService {
         }
 
         String token = "wis-sec-" + UUID.randomUUID().toString();
+        activeSessions.put(token, user.getEmail().toLowerCase());
         SystemUser publicUser = sanitizeUser(user);
 
         auditLogService.recordLog(user.getRole(), user.getRoleLabel(), user.getEmail(),
@@ -61,15 +65,43 @@ public class AuthService implements IAuthService {
 
     @Override
     public SystemUser switchRole(String role) {
-        Optional<UserAccountConfig> userOpt = userRepository.findByRole(role);
+        return switchAccount(role, null);
+    }
+
+    @Override
+    public SystemUser switchAccount(String role, String email) {
+        Optional<UserAccountConfig> userOpt = (email != null && !email.isBlank())
+                ? userRepository.findByEmail(email)
+                : userRepository.findByRole(role);
         if (userOpt.isEmpty()) {
-            throw new IllegalArgumentException("Target role not found: " + role);
+            throw new IllegalArgumentException("Target user/role not found: " + (email != null ? email : role));
         }
         UserAccountConfig user = userOpt.get();
         auditLogService.recordLog(user.getRole(), user.getRoleLabel(), user.getEmail(),
                 "Switched active operational console clearance to " + user.getRoleLabel(),
                 "Executive Role Switchboard", "OVERRIDE");
         return sanitizeUser(user);
+    }
+
+    @Override
+    public SystemUser resolveActor(String authorizationHeader, String userEmailHeader) {
+        if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
+            String token = authorizationHeader.substring(7).trim();
+            String mappedEmail = activeSessions.get(token);
+            if (mappedEmail != null) {
+                Optional<UserAccountConfig> byToken = userRepository.findByEmail(mappedEmail);
+                if (byToken.isPresent()) {
+                    return sanitizeUser(byToken.get());
+                }
+            }
+        }
+        if (userEmailHeader != null && !userEmailHeader.isBlank()) {
+            Optional<UserAccountConfig> byEmail = userRepository.findByEmail(userEmailHeader);
+            if (byEmail.isPresent()) {
+                return sanitizeUser(byEmail.get());
+            }
+        }
+        return null;
     }
 
     private SystemUser sanitizeUser(UserAccountConfig account) {

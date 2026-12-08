@@ -249,7 +249,7 @@ export const Header: React.FC = () => {
                     <button
                       key={user.id}
                       onClick={() => {
-                        switchUserRole(user.role);
+                        switchUserRole(user.role, user.email);
                         setIsProfileMenuOpen(false);
                       }}
                       className={`w-full text-left px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors cursor-pointer ${

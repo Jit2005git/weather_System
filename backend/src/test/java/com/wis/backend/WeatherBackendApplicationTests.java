@@ -1,10 +1,12 @@
 package com.wis.backend;
 
+import com.wis.backend.dto.EditStationDataRequest;
 import com.wis.backend.dto.LoginRequest;
 import com.wis.backend.dto.LoginResponse;
 import com.wis.backend.model.InstrumentConfig;
 import com.wis.backend.model.SatelliteCommunicationState;
 import com.wis.backend.model.SystemFaultReport;
+import com.wis.backend.model.SystemUser;
 import com.wis.backend.model.UserAccountConfig;
 import com.wis.backend.model.WeatherStation;
 import com.wis.backend.model.instrument.BaseInstrument;
@@ -275,6 +277,57 @@ class WeatherBackendApplicationTests {
         assertTrue(strategy.describe().toLowerCase().contains("gale"));
 
         assertFalse(auditLogService.getLogs().isEmpty());
+    }
+
+    @Test
+    void testOperatorOwnershipEnforcementAndEditing() {
+        SystemUser northWestOp = authService.resolveActor(null, "weather.operator@gmail.com");
+        SystemUser eastSouthOp = authService.resolveActor(null, "operator.east@gmail.com");
+        SystemUser admin = authService.resolveActor(null, "system.admin@gmail.com");
+        SystemUser maintEng = authService.resolveActor(null, "maintenance.engineer@gmail.com");
+
+        assertNotNull(northWestOp);
+        assertNotNull(eastSouthOp);
+        assertNotNull(admin);
+        assertNotNull(maintEng);
+
+        EditStationDataRequest editReq = new EditStationDataRequest();
+        editReq.setAirTemperature(27.5);
+        editReq.setCalibrationNote("Verified field sensor offset");
+
+        // Unauthenticated edit rejected
+        assertThrows(SecurityException.class, () -> weatherStationService.editStationData("WS-101", editReq, null));
+
+        // Non-operator role rejected
+        assertThrows(SecurityException.class, () -> weatherStationService.editStationData("WS-101", editReq, maintEng));
+        assertThrows(SecurityException.class, () -> weatherStationService.editStationData("WS-101", editReq, admin));
+
+        // Another station's operator (East/South) rejected on North/West station WS-101
+        assertThrows(SecurityException.class, () -> weatherStationService.editStationData("WS-101", editReq, eastSouthOp));
+
+        // Assigned North/West operator succeeds on WS-101
+        WeatherStation editedDelhi = weatherStationService.editStationData("WS-101", editReq, northWestOp);
+        assertEquals(27.5, editedDelhi.getLatestReading().getAirTemperature());
+        assertTrue(editedDelhi.getDataSource().contains("Operator Edited"));
+
+        // North/West operator rejected on East/South station WS-104 (Kochi), assigned East/South operator succeeds
+        assertThrows(SecurityException.class, () -> weatherStationService.editStationData("WS-104", editReq, northWestOp));
+        WeatherStation editedKochi = weatherStationService.editStationData("WS-104", editReq, eastSouthOp);
+        assertEquals(27.5, editedKochi.getLatestReading().getAirTemperature());
+
+        // Only System Administrator can reassign operator ownership
+        assertThrows(SecurityException.class,
+                () -> weatherStationService.reassignStationOperator("WS-101", "operator.east@gmail.com", northWestOp));
+        WeatherStation reassigned = weatherStationService.reassignStationOperator("WS-101", "operator.east@gmail.com", admin);
+        assertEquals("operator.east@gmail.com", reassigned.getAssignedOperatorEmail());
+
+        // New assigned operator can now edit WS-101, previous owner cannot
+        assertThrows(SecurityException.class, () -> weatherStationService.editStationData("WS-101", editReq, northWestOp));
+        WeatherStation editedAfterTransfer = weatherStationService.editStationData("WS-101", editReq, eastSouthOp);
+        assertEquals(27.5, editedAfterTransfer.getLatestReading().getAirTemperature());
+
+        // Restore WS-101 back to North/West operator
+        weatherStationService.reassignStationOperator("WS-101", "weather.operator@gmail.com", admin);
     }
 }
 

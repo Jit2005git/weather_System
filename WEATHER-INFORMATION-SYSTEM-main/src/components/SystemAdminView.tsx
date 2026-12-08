@@ -28,12 +28,15 @@ export const SystemAdminView: React.FC = () => {
     stations,
     currentUser,
     switchUserRole,
+    reassignStationOperator,
     setActiveTab,
     auditLogs,
     syncFleetState,
     syncLiveWeather,
     isSyncingWeather
   } = useWeatherSystem();
+
+  const operatorAccounts = SYSTEM_USERS.filter((u) => u.role === 'station_operator');
 
   const [auditFilter, setAuditFilter] = useState<string>('all');
 
@@ -152,7 +155,7 @@ export const SystemAdminView: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
           {SYSTEM_USERS.map((user) => {
             const isCurrentUser = currentUser?.id === user.id;
 
@@ -212,8 +215,8 @@ export const SystemAdminView: React.FC = () => {
 
                 <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
                   <button
-                    id={`assume-role-${user.role}`}
-                    onClick={() => switchUserRole(user.role)}
+                    id={`assume-role-${user.id}`}
+                    onClick={() => switchUserRole(user.role, user.email)}
                     disabled={isCurrentUser}
                     className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors cursor-pointer w-full flex items-center justify-center gap-1.5 ${
                       isCurrentUser
@@ -282,6 +285,66 @@ export const SystemAdminView: React.FC = () => {
               24–48h time-series predictive forecasting, fleet-wide data logs, exports.
             </p>
           </button>
+        </div>
+      </div>
+
+      {/* Station Operator Ownership Matrix */}
+      <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-white tracking-wide">
+              Station Work Assignment &amp; Operator Ownership Matrix
+            </h3>
+            <p className="text-xs text-slate-400">
+              Each weather station is assigned to a specific operator. Only the assigned operator can edit that station&apos;s telemetry data.
+            </p>
+          </div>
+          <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-cyan-300">
+            {currentUser?.role === 'system_administrator' ? 'Admin Reassignment Enabled' : 'Read-Only Assignment View'}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto max-h-64 overflow-y-auto border border-slate-800 rounded-lg">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0">
+              <tr>
+                <th className="py-2 px-3">Station</th>
+                <th className="py-2 px-3">State / Region</th>
+                <th className="py-2 px-3">Assigned Operator (Owner)</th>
+                <th className="py-2 px-3 text-right">Reassign Owner</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {stations.map((stn) => (
+                <tr key={stn.id} className="hover:bg-slate-800/30">
+                  <td className="py-2 px-3 font-mono text-white font-semibold">
+                    {stn.id} · {stn.name}
+                  </td>
+                  <td className="py-2 px-3 text-slate-400">
+                    {stn.state || stn.region} ({stn.region})
+                  </td>
+                  <td className="py-2 px-3 font-mono text-cyan-300">
+                    {stn.assignedOperatorEmail || 'Unassigned'}
+                  </td>
+                  <td className="py-2 px-3 text-right">
+                    <select
+                      aria-label={`Assign operator for ${stn.id}`}
+                      value={stn.assignedOperatorEmail || ''}
+                      disabled={currentUser?.role !== 'system_administrator'}
+                      onChange={(e) => reassignStationOperator(stn.id, e.target.value)}
+                      className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
+                    >
+                      {operatorAccounts.map((op) => (
+                        <option key={op.id} value={op.email}>
+                          {op.title} ({op.email})
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 

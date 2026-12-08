@@ -134,6 +134,19 @@ public class MockStationDataLoader {
         s.setInstalledDate("2024-03-15");
         s.setOverallStatus(status);
         s.setDataSource("IMD Baseline (Syncing Live)");
+        boolean isEastOrSouthZone = "East India".equalsIgnoreCase(region)
+                || "South India".equalsIgnoreCase(region)
+                || "Northeast India".equalsIgnoreCase(region)
+                || "Island Territories".equalsIgnoreCase(region);
+        if (isEastOrSouthZone) {
+            s.setAssignedOperatorId("role_station_oper_east");
+            s.setAssignedOperatorEmail("operator.east@gmail.com");
+            s.setAssignedOperatorName("Priya Nair — East & South Zone Operator");
+        } else {
+            s.setAssignedOperatorId("role_station_oper");
+            s.setAssignedOperatorEmail("weather.operator@gmail.com");
+            s.setAssignedOperatorName("Arjun Mehta — North & West Zone Operator");
+        }
         s.setInstruments(createDefaultInstruments(id));
         s.setSoftwareModules(createSoftwareModules());
 

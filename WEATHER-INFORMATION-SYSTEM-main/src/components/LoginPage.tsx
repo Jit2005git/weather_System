@@ -25,19 +25,20 @@ import { UserRole } from '../types/weather';
 export const LoginPage: React.FC = () => {
   const { loginWithCredentials, theme, toggleTheme } = useWeatherSystem();
 
-  const [selectedRole, setSelectedRole] = useState<UserRole>('maintenance_engineer');
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('role_maint_eng');
   const [emailInput, setEmailInput] = useState<string>('maintenance.engineer@gmail.com');
   const [passwordInput, setPasswordInput] = useState<string>('Maint@123');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [copiedRole, setCopiedRole] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const activeAccount = SYSTEM_USERS.find((u) => u.role === selectedRole) || SYSTEM_USERS[0];
+  const activeAccount = SYSTEM_USERS.find((u) => u.id === selectedAccountId) || SYSTEM_USERS[0];
+  const selectedRole = activeAccount.role;
 
   // When user clicks a role card, autofill its Gmail and credentials
   const handleSelectRole = (user: UserAccountConfig) => {
-    setSelectedRole(user.role);
+    setSelectedAccountId(user.id);
     setEmailInput(user.email);
     setPasswordInput(user.passwordHash);
     setErrorMessage(null);
@@ -61,10 +62,10 @@ export const LoginPage: React.FC = () => {
   const handleCopyCredentials = (account: UserAccountConfig) => {
     setEmailInput(account.email);
     setPasswordInput(account.passwordHash);
-    setSelectedRole(account.role);
+    setSelectedAccountId(account.id);
     setErrorMessage(null);
-    setCopiedRole(account.role);
-    setTimeout(() => setCopiedRole(null), 1500);
+    setCopiedId(account.id);
+    setTimeout(() => setCopiedId(null), 1500);
   };
 
   const roleMeta: Record<
@@ -223,12 +224,12 @@ export const LoginPage: React.FC = () => {
               {SYSTEM_USERS.map((account) => {
                 const meta = roleMeta[account.role];
                 const Icon = meta.icon;
-                const isSelected = selectedRole === account.role;
+                const isSelected = selectedAccountId === account.id;
 
                 return (
                   <div
                     key={account.id}
-                    id={`role-card-${account.role}`}
+                    id={`role-card-${account.id}`}
                     onClick={() => handleSelectRole(account)}
                     className={`relative p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
                       isSelected
@@ -294,7 +295,7 @@ export const LoginPage: React.FC = () => {
                         }}
                         className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 hover:text-white border border-slate-700 transition-colors flex items-center gap-1 cursor-pointer"
                       >
-                        {copiedRole === account.role ? (
+                        {copiedId === account.id ? (
                           <>
                             <Check className="w-3 h-3 text-emerald-400" />
                             <span className="text-emerald-400">Loaded</span>

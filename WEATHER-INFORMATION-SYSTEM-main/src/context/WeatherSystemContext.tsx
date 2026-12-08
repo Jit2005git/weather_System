@@ -9,7 +9,8 @@ import {
   UserRole,
   LocationSearchResult,
   CreateStationPayload,
-  SelectIndianStationPayload
+  SelectIndianStationPayload,
+  EditStationDataPayload
 } from '../types/weather';
 import { INITIAL_WEATHER_STATIONS, getCardinalDirection } from '../data/mockStations';
 import { SYSTEM_USERS, INITIAL_AUDIT_LOGS, AuditLogEntry } from '../data/users';
@@ -20,10 +21,13 @@ interface WeatherSystemContextType {
   isAuthenticated: boolean;
   isBackendConnected: boolean;
   isSyncingWeather: boolean;
-  login: (user: SystemUser) => void;
+  login: (user: SystemUser, token?: string) => void;
   loginWithCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
-  switchUserRole: (role: UserRole) => void;
+  switchUserRole: (role: UserRole, email?: string) => void;
+  canEditStationData: (station: WeatherStation) => boolean;
+  editStationData: (stationId: string, payload: EditStationDataPayload) => Promise<{ ok: boolean; error?: string }>;
+  reassignStationOperator: (stationId: string, operatorEmail: string) => Promise<boolean>;
   auditLogs: AuditLogEntry[];
   stations: WeatherStation[];
   indianStates: string[];
@@ -185,7 +189,8 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => { mounted = false; };
   }, [showNotification]);
 
-  const login = useCallback((user: SystemUser) => {
+  const login = useCallback((user: SystemUser, token?: string) => {
+    weatherApi.setSessionIdentity(token ?? null, user.email);
     setCurrentUser(user);
     setActiveTab(user.landingTab);
     showNotification(`Identity verified: Authenticated as ${user.roleLabel}. Landed on ${user.title} workspace.`, 'success');
@@ -201,7 +206,7 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
     const apiResult = await weatherApi.login(trimmedEmail, password);
     if (apiResult.ok && apiResult.data?.user) {
       setIsBackendConnected(true);
-      login(apiResult.data.user);
+      login(apiResult.data.user, apiResult.data.token);
       refreshAuditLogs();
       return { ok: true };
     }
@@ -225,25 +230,164 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [login, refreshAuditLogs, appendLocalAuditLog]);
 
   const logout = useCallback(() => {
+    weatherApi.setSessionIdentity(null, null);
     setCurrentUser(null);
     showNotification('Session terminated. User logged out securely.', 'info');
   }, [showNotification]);
 
-  const switchUserRole = useCallback(async (role: UserRole) => {
+  const switchUserRole = useCallback(async (role: UserRole, email?: string) => {
     if (isBackendConnected) {
-      const switched = await weatherApi.switchRole(role);
+      const switched = await weatherApi.switchRole(role, email);
       if (switched) {
         login(switched);
         refreshAuditLogs();
         return;
       }
     }
-    const targetUser = SYSTEM_USERS.find((u) => u.role === role);
+    const targetUser = email
+      ? SYSTEM_USERS.find((u) => u.email.toLowerCase() === email.toLowerCase())
+      : SYSTEM_USERS.find((u) => u.role === role);
     if (targetUser) {
       login(targetUser);
       appendLocalAuditLog(`Switched console role to ${targetUser.roleLabel}`, 'Executive Role Switchboard', 'OVERRIDE');
     }
   }, [isBackendConnected, login, refreshAuditLogs, appendLocalAuditLog]);
+
+  const canEditStationData = useCallback(
+    (station: WeatherStation): boolean => {
+      if (!currentUser || currentUser.role !== 'station_operator') {
+        return false;
+      }
+      if (!station.assignedOperatorEmail && !station.assignedOperatorId) {
+        return false;
+      }
+      const emailMatches = Boolean(
+        station.assignedOperatorEmail &&
+        currentUser.email.toLowerCase() === station.assignedOperatorEmail.toLowerCase()
+      );
+      const idMatches = Boolean(
+        station.assignedOperatorId &&
+        currentUser.id.toLowerCase() === station.assignedOperatorId.toLowerCase()
+      );
+      return emailMatches || idMatches;
+    },
+    [currentUser]
+  );
+
+  const editStationData = useCallback(
+    async (stationId: string, payload: EditStationDataPayload): Promise<{ ok: boolean; error?: string }> => {
+      const targetStation = stations.find((s) => s.id === stationId);
+      if (!targetStation) {
+        return { ok: false, error: `Station ${stationId} not found.` };
+      }
+
+      if (isBackendConnected) {
+        const res = await weatherApi.editStationData(stationId, payload);
+        if (res.ok && res.data) {
+          updateStationInState(res.data);
+          refreshAuditLogs();
+          showNotification(res.message || `Updated telemetry data for ${targetStation.name}.`, 'success');
+          return { ok: true };
+        }
+        if (res.error) {
+          refreshAuditLogs();
+          showNotification(res.error, 'error');
+          return { ok: false, error: res.error };
+        }
+      }
+
+      // Offline authorization guard (mirrors backend ownership rule)
+      if (!canEditStationData(targetStation)) {
+        const msg =
+          currentUser?.role !== 'station_operator'
+            ? `Access denied: Only the assigned Weather Station Operator can edit station data (signed in as ${currentUser?.roleLabel}).`
+            : `Access denied: Station ${targetStation.name} is assigned to ${targetStation.assignedOperatorName || targetStation.assignedOperatorEmail}. You can only edit your own stations.`;
+        appendLocalAuditLog(`Blocked unauthorized telemetry edit attempt on ${stationId}`, 'Operator Data Authorization', 'WARN');
+        showNotification(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      setStations((prev) =>
+        prev.map((s) => {
+          if (s.id !== stationId) return s;
+          const nextDir = payload.windDirection ?? s.latestReading.windDirection;
+          const nextReading: WeatherReadingPoint = {
+            ...s.latestReading,
+            timestamp: new Date().toISOString(),
+            timeLabel: 'Edited',
+            airTemperature: payload.airTemperature ?? s.latestReading.airTemperature,
+            groundTemperature: payload.groundTemperature ?? s.latestReading.groundTemperature,
+            barometricPressure: payload.barometricPressure ?? s.latestReading.barometricPressure,
+            windSpeed: payload.windSpeed ?? s.latestReading.windSpeed,
+            windDirection: nextDir,
+            windDirectionCardinal: getCardinalDirection(nextDir),
+            sunshineWattsM2: payload.sunshineWattsM2 ?? s.latestReading.sunshineWattsM2,
+            rainfall24hMm: payload.rainfall24hMm ?? s.latestReading.rainfall24hMm
+          };
+          return {
+            ...s,
+            name: payload.name ?? s.name,
+            terrain: payload.terrain ?? s.terrain,
+            elevationM: payload.elevationM ?? s.elevationM,
+            latestReading: nextReading,
+            dataSource: `Operator Edited (${currentUser?.title || currentUser?.email})`
+          };
+        })
+      );
+      appendLocalAuditLog(`Edited telemetry data for assigned station ${stationId}`, 'Operator Data Editor', 'SUCCESS');
+      showNotification(`Updated telemetry data for ${targetStation.name}.`, 'success');
+      return { ok: true };
+    },
+    [stations, isBackendConnected, currentUser, canEditStationData, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
+  );
+
+  const reassignStationOperator = useCallback(
+    async (stationId: string, operatorEmail: string): Promise<boolean> => {
+      const targetOp = SYSTEM_USERS.find(
+        (u) => u.email.toLowerCase() === operatorEmail.toLowerCase() && u.role === 'station_operator'
+      );
+      if (!targetOp) {
+        showNotification('Invalid target operator account.', 'error');
+        return false;
+      }
+
+      if (isBackendConnected) {
+        const res = await weatherApi.reassignStationOperator(stationId, operatorEmail);
+        if (res.ok && res.data) {
+          updateStationInState(res.data);
+          refreshAuditLogs();
+          showNotification(`Reassigned ${stationId} to ${targetOp.title} (${targetOp.email}).`, 'success');
+          return true;
+        }
+        if (res.error) {
+          showNotification(res.error, 'error');
+          return false;
+        }
+      }
+
+      if (currentUser?.role !== 'system_administrator') {
+        showNotification('Only a System Administrator can reassign station operators.', 'error');
+        return false;
+      }
+
+      setStations((prev) =>
+        prev.map((s) =>
+          s.id === stationId
+            ? {
+                ...s,
+                assignedOperatorId: targetOp.id,
+                assignedOperatorEmail: targetOp.email,
+                assignedOperatorName: targetOp.title
+              }
+            : s
+        )
+      );
+      appendLocalAuditLog(`Reassigned ${stationId} ownership to ${targetOp.email}`, 'Operator Ownership Allocation', 'OVERRIDE');
+      showNotification(`Reassigned ${stationId} to ${targetOp.title}.`, 'success');
+      return true;
+    },
+    [isBackendConnected, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
+  );
 
   const setIsSimulating = useCallback(async (sim: boolean) => {
     setIsSimulatingState(sim);
@@ -1039,6 +1183,9 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         loginWithCredentials,
         logout,
         switchUserRole,
+        canEditStationData,
+        editStationData,
+        reassignStationOperator,
         auditLogs,
         stations,
         indianStates,

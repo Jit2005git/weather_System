@@ -2,12 +2,14 @@ package com.wis.backend.service;
 
 import com.wis.backend.data.MockStationDataLoader;
 import com.wis.backend.dto.CreateStationRequest;
+import com.wis.backend.dto.EditStationDataRequest;
 import com.wis.backend.dto.FleetSummaryResponse;
 import com.wis.backend.dto.LocationSearchResult;
 import com.wis.backend.dto.SelectIndianStationRequest;
 import com.wis.backend.model.*;
 import com.wis.backend.observer.StationTelemetryPublisher;
 import com.wis.backend.repository.IStationRepository;
+import com.wis.backend.repository.IUserRepository;
 import com.wis.backend.strategy.export.TelemetryExporter;
 import com.wis.backend.strategy.export.TelemetryExporterFactory;
 import com.wis.backend.strategy.scenario.ScenarioStrategyFactory;
@@ -38,6 +40,7 @@ public class WeatherStationService implements IWeatherStationService {
     private static final Logger logger = LoggerFactory.getLogger(WeatherStationService.class);
 
     private final IStationRepository stationRepository;
+    private final IUserRepository userRepository;
     private final TelemetryExporterFactory exporterFactory;
     private final ScenarioStrategyFactory scenarioStrategyFactory;
     private final WeatherProviderClient weatherProviderClient;
@@ -45,12 +48,14 @@ public class WeatherStationService implements IWeatherStationService {
     private final IAuditLogService auditLogService;
 
     public WeatherStationService(IStationRepository stationRepository,
+                                 IUserRepository userRepository,
                                  TelemetryExporterFactory exporterFactory,
                                  ScenarioStrategyFactory scenarioStrategyFactory,
                                  WeatherProviderClient weatherProviderClient,
                                  StationTelemetryPublisher telemetryPublisher,
                                  IAuditLogService auditLogService) {
         this.stationRepository = stationRepository;
+        this.userRepository = userRepository;
         this.exporterFactory = exporterFactory;
         this.scenarioStrategyFactory = scenarioStrategyFactory;
         this.weatherProviderClient = weatherProviderClient;
@@ -100,6 +105,11 @@ public class WeatherStationService implements IWeatherStationService {
 
     @Override
     public synchronized WeatherStation selectOrCreateIndianStation(SelectIndianStationRequest request) {
+        return selectOrCreateIndianStation(request, null);
+    }
+
+    @Override
+    public synchronized WeatherStation selectOrCreateIndianStation(SelectIndianStationRequest request, SystemUser actor) {
         if (request == null) {
             throw new IllegalArgumentException("Selection request cannot be null.");
         }
@@ -147,11 +157,16 @@ public class WeatherStationService implements IWeatherStationService {
         createReq.setLatitude(request.getLatitude());
         createReq.setLongitude(request.getLongitude());
         createReq.setElevationM(request.getElevationM());
-        return createStation(createReq);
+        return createStation(createReq, actor);
     }
 
     @Override
     public synchronized WeatherStation createStation(CreateStationRequest request) {
+        return createStation(request, null);
+    }
+
+    @Override
+    public synchronized WeatherStation createStation(CreateStationRequest request, SystemUser actor) {
         if (request == null || request.getName() == null || request.getName().trim().isEmpty()) {
             throw new IllegalArgumentException("Station name is required.");
         }
@@ -186,6 +201,7 @@ public class WeatherStationService implements IWeatherStationService {
         station.setElevationM(request.getElevationM());
         station.setInstalledDate(LocalDate.now().toString());
         station.setOverallStatus("normal");
+        assignOperatorForStation(station, actor);
         station.setInstruments(MockStationDataLoader.createDefaultInstruments(id));
         station.setSoftwareModules(MockStationDataLoader.createSoftwareModules());
 
@@ -237,10 +253,90 @@ public class WeatherStationService implements IWeatherStationService {
         }
 
         stationRepository.save(station);
-        auditLogService.recordLog("system_administrator", "System Administrator", "system.admin@gmail.com",
-                "Commissioned Indian weather station " + id + " (" + station.getName() + ", " + station.getState() + ")",
+        String creatorRole = actor != null ? actor.getRole() : "system_administrator";
+        String creatorLabel = actor != null ? actor.getRoleLabel() : "System Administrator";
+        String creatorEmail = actor != null ? actor.getEmail() : "system.admin@gmail.com";
+        auditLogService.recordLog(creatorRole, creatorLabel, creatorEmail,
+                "Commissioned Indian weather station " + id + " (" + station.getName() + ", " + station.getState() + ") -> assigned to " + station.getAssignedOperatorEmail(),
                 "All-India Fleet Provisioning", "SUCCESS");
         return station;
+    }
+
+    @Override
+    public synchronized WeatherStation editStationData(String stationId, EditStationDataRequest request, SystemUser actor) {
+        WeatherStation station = getStationById(stationId);
+        if (actor == null) {
+            throw new SecurityException("Authentication required: Please sign in as the assigned Weather Station Operator to edit station data.");
+        }
+
+        if (!station.isAssignedToOperator(actor)) {
+            auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                    "Blocked unauthorized telemetry edit attempt on " + station.getName() + " (" + stationId + ") — assigned to " + station.getAssignedOperatorEmail(),
+                    "Operator Data Authorization", "WARN");
+            if (!"station_operator".equalsIgnoreCase(actor.getRole())) {
+                throw new SecurityException("Access denied: Only a Weather Station Operator assigned to this station can edit station data (signed in as " + actor.getRoleLabel() + ").");
+            }
+            throw new SecurityException("Access denied: Station " + station.getName() + " (" + stationId + ") is assigned to "
+                    + station.getAssignedOperatorName() + " (" + station.getAssignedOperatorEmail()
+                    + "). You can only edit stations assigned to your work.");
+        }
+
+        String operatorDisplay = actor.getTitle() != null ? actor.getTitle() : actor.getEmail();
+        station.updateOperatorTelemetry(request, operatorDisplay);
+        stationRepository.save(station);
+        telemetryPublisher.notifyObservers(station);
+
+        auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                "Edited telemetry/metadata for assigned station " + station.getName() + " (" + stationId + ")",
+                "Operator Data Editor", "SUCCESS");
+        return station;
+    }
+
+    @Override
+    public synchronized WeatherStation reassignStationOperator(String stationId, String targetOperatorEmail, SystemUser actor) {
+        if (actor == null || !"system_administrator".equalsIgnoreCase(actor.getRole())) {
+            String roleDesc = actor != null ? actor.getRoleLabel() : "Unauthenticated";
+            throw new SecurityException("Access denied: Only a System Administrator can reassign station operators (current: " + roleDesc + ").");
+        }
+        WeatherStation station = getStationById(stationId);
+        UserAccountConfig targetOperator = userRepository.findByEmail(targetOperatorEmail)
+                .orElseThrow(() -> new IllegalArgumentException("Target operator account not found: " + targetOperatorEmail));
+        if (!"station_operator".equalsIgnoreCase(targetOperator.getRole())) {
+            throw new IllegalArgumentException("Station ownership can only be assigned to a Weather Station Operator account.");
+        }
+
+        station.setAssignedOperatorId(targetOperator.getId());
+        station.setAssignedOperatorEmail(targetOperator.getEmail());
+        station.setAssignedOperatorName(targetOperator.getTitle() != null ? targetOperator.getTitle() : targetOperator.getRoleLabel());
+        stationRepository.save(station);
+
+        auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                "Reassigned station " + station.getName() + " (" + stationId + ") to " + targetOperator.getEmail(),
+                "Operator Ownership Allocation", "OVERRIDE");
+        return station;
+    }
+
+    private void assignOperatorForStation(WeatherStation station, SystemUser actor) {
+        if (actor != null && "station_operator".equalsIgnoreCase(actor.getRole())) {
+            station.setAssignedOperatorId(actor.getId());
+            station.setAssignedOperatorEmail(actor.getEmail());
+            station.setAssignedOperatorName(actor.getTitle() != null ? actor.getTitle() : actor.getRoleLabel());
+            return;
+        }
+        String region = station.getRegion();
+        boolean isEastOrSouth = "East India".equalsIgnoreCase(region)
+                || "South India".equalsIgnoreCase(region)
+                || "Northeast India".equalsIgnoreCase(region)
+                || "Island Territories".equalsIgnoreCase(region);
+        if (isEastOrSouth) {
+            station.setAssignedOperatorId("role_station_oper_east");
+            station.setAssignedOperatorEmail("operator.east@gmail.com");
+            station.setAssignedOperatorName("Priya Nair — East & South Zone Operator");
+        } else {
+            station.setAssignedOperatorId("role_station_oper");
+            station.setAssignedOperatorEmail("weather.operator@gmail.com");
+            station.setAssignedOperatorName("Arjun Mehta — North & West Zone Operator");
+        }
     }
 
     @Override

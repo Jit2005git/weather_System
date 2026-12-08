@@ -114,6 +114,9 @@ export interface WeatherStation {
   overallStatus: 'normal' | 'warning' | 'critical' | 'maintenance';
   dataSource?: string;
   lastWeatherSync?: string;
+  assignedOperatorId?: string;
+  assignedOperatorEmail?: string;
+  assignedOperatorName?: string;
   instruments: InstrumentConfig[];
   power: PowerSystemState;
   satellite: SatelliteCommunicationState;
@@ -184,4 +187,18 @@ export interface SelectIndianStationPayload {
   latitude: number;
   longitude: number;
   elevationM: number;
+}
+
+export interface EditStationDataPayload {
+  name?: string;
+  terrain?: string;
+  elevationM?: number;
+  airTemperature?: number;
+  groundTemperature?: number;
+  barometricPressure?: number;
+  windSpeed?: number;
+  windDirection?: number;
+  sunshineWattsM2?: number;
+  rainfall24hMm?: number;
+  calibrationNote?: string;
 }

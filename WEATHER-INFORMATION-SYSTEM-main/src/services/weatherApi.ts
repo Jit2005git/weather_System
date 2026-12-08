@@ -1,6 +1,14 @@
-import { CreateStationPayload, LocationSearchResult, SelectIndianStationPayload } from '../types/weather';
+import {
+  CreateStationPayload,
+  EditStationDataPayload,
+  LocationSearchResult,
+  SelectIndianStationPayload
+} from '../types/weather';
 
 const API_BASE = '/api';
+
+let activeAuthToken: string | null = null;
+let activeUserEmail: string | null = null;
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -9,14 +17,26 @@ export interface ApiResponse<T> {
   timestamp: string;
 }
 
+function buildAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (activeAuthToken) {
+    headers['Authorization'] = `Bearer ${activeAuthToken}`;
+  }
+  if (activeUserEmail) {
+    headers['X-User-Email'] = activeUserEmail;
+  }
+  return headers;
+}
+
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T | null> {
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
       headers: {
         'Content-Type': 'application/json',
+        ...buildAuthHeaders(),
         ...options?.headers,
       },
-      ...options,
     });
     if (!res.ok) {
       console.warn(`[WIS API] HTTP ${res.status} on ${endpoint}`);
@@ -31,6 +51,10 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T | 
 }
 
 export const weatherApi = {
+  setSessionIdentity(token: string | null, userEmail: string | null) {
+    activeAuthToken = token;
+    activeUserEmail = userEmail;
+  },
   // Health & Stations
   async getStations() {
     return request<any[]>('/stations');
@@ -45,6 +69,52 @@ export const weatherApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  async editStationData(
+    stationId: string,
+    payload: EditStationDataPayload
+  ): Promise<{ ok: boolean; data?: any; message?: string; error?: string; status?: number }> {
+    try {
+      const res = await fetch(`${API_BASE}/stations/${stationId}/data`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+        },
+        body: JSON.stringify(payload),
+      });
+      const json: ApiResponse<any> = await res.json();
+      if (!res.ok || !json.success) {
+        return { ok: false, status: res.status, error: json.message || `HTTP ${res.status} forbidden` };
+      }
+      return { ok: true, status: res.status, data: json.data, message: json.message };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  async reassignStationOperator(
+    stationId: string,
+    operatorEmail: string
+  ): Promise<{ ok: boolean; data?: any; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE}/stations/${stationId}/operator`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+        },
+        body: JSON.stringify({ operatorEmail }),
+      });
+      const json: ApiResponse<any> = await res.json();
+      if (!res.ok || !json.success) {
+        return { ok: false, error: json.message || 'Failed to reassign station operator' };
+      }
+      return { ok: true, data: json.data };
+    } catch {
+      return { ok: false };
+    }
   },
 
   async switchActiveInstrument(stationId: string, instrumentType: string, targetId: string) {
@@ -158,10 +228,10 @@ export const weatherApi = {
     }
   },
 
-  async switchRole(role: string) {
+  async switchRole(role: string, email?: string) {
     return request<any>('/auth/switch-role', {
       method: 'POST',
-      body: JSON.stringify({ role }),
+      body: JSON.stringify({ role, ...(email ? { email } : {}) }),
     });
   },
 

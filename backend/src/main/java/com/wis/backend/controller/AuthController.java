@@ -41,10 +41,11 @@ public class AuthController {
     }
 
     @PostMapping("/switch-role")
-    @Operation(summary = "Switch active operational role", description = "Quick role switch for console operators")
+    @Operation(summary = "Switch active operational role or operator account", description = "Quick role/account switch for console operators")
     public ResponseEntity<ApiResponse<SystemUser>> switchRole(@RequestBody Map<String, String> payload) {
         String role = payload.get("role");
-        SystemUser user = authService.switchRole(role);
+        String email = payload.get("email");
+        SystemUser user = authService.switchAccount(role, email);
         return ResponseEntity.ok(ApiResponse.success("Switched to role " + user.getRoleLabel(), user));
     }
 }

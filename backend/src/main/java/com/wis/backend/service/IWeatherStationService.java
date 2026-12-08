@@ -1,9 +1,11 @@
 package com.wis.backend.service;
 
 import com.wis.backend.dto.CreateStationRequest;
+import com.wis.backend.dto.EditStationDataRequest;
 import com.wis.backend.dto.FleetSummaryResponse;
 import com.wis.backend.dto.LocationSearchResult;
 import com.wis.backend.dto.SelectIndianStationRequest;
+import com.wis.backend.model.SystemUser;
 import com.wis.backend.model.WeatherStation;
 
 import java.util.List;
@@ -18,7 +20,11 @@ public interface IWeatherStationService {
     List<String> getIndianStates();
     WeatherStation getStationById(String id);
     WeatherStation createStation(CreateStationRequest request);
+    WeatherStation createStation(CreateStationRequest request, SystemUser actor);
     WeatherStation selectOrCreateIndianStation(SelectIndianStationRequest request);
+    WeatherStation selectOrCreateIndianStation(SelectIndianStationRequest request, SystemUser actor);
+    WeatherStation editStationData(String stationId, EditStationDataRequest request, SystemUser actor);
+    WeatherStation reassignStationOperator(String stationId, String targetOperatorEmail, SystemUser actor);
     WeatherStation switchActiveInstrument(String stationId, String instrumentType, String targetId);
     WeatherStation deploySoftwareModule(String stationId, String moduleId);
     WeatherStation manualTurbineBrakeToggle(String stationId);

@@ -17,7 +17,12 @@ import {
   Check,
   AlertCircle,
   RefreshCw,
-  Globe
+  Globe,
+  Edit3,
+  Lock,
+  Save,
+  X,
+  UserCheck
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
 import { WindRose } from './WindRose';
@@ -36,10 +41,74 @@ export const WeatherStationEdgeView: React.FC = () => {
     triggerSatelliteSync,
     syncLiveWeather,
     isSyncingWeather,
-    satellitePassActive
+    satellitePassActive,
+    currentUser,
+    canEditStationData,
+    editStationData
   } = useWeatherSystem();
 
   const [activeChartMetric, setActiveChartMetric] = useState<'temperature' | 'pressure' | 'rain' | 'wind' | 'sunshine'>('temperature');
+  const [isEditPanelOpen, setIsEditPanelOpen] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: selectedStation.name,
+    elevationM: String(selectedStation.elevationM),
+    airTemperature: String(selectedStation.latestReading.airTemperature),
+    groundTemperature: String(selectedStation.latestReading.groundTemperature),
+    barometricPressure: String(selectedStation.latestReading.barometricPressure),
+    windSpeed: String(selectedStation.latestReading.windSpeed),
+    windDirection: String(selectedStation.latestReading.windDirection),
+    sunshineWattsM2: String(selectedStation.latestReading.sunshineWattsM2),
+    rainfall24hMm: String(selectedStation.latestReading.rainfall24hMm),
+    calibrationNote: ''
+  });
+
+  const hasEditAccess = canEditStationData(selectedStation);
+
+  const openEditPanel = () => {
+    setEditForm({
+      name: selectedStation.name,
+      elevationM: String(selectedStation.elevationM),
+      airTemperature: String(selectedStation.latestReading.airTemperature),
+      groundTemperature: String(selectedStation.latestReading.groundTemperature),
+      barometricPressure: String(selectedStation.latestReading.barometricPressure),
+      windSpeed: String(selectedStation.latestReading.windSpeed),
+      windDirection: String(selectedStation.latestReading.windDirection),
+      sunshineWattsM2: String(selectedStation.latestReading.sunshineWattsM2),
+      rainfall24hMm: String(selectedStation.latestReading.rainfall24hMm),
+      calibrationNote: ''
+    });
+    setEditError(null);
+    setIsEditPanelOpen(true);
+  };
+
+  const handleSaveStationEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditError(null);
+    setIsSavingEdit(true);
+    try {
+      const res = await editStationData(selectedStation.id, {
+        name: editForm.name,
+        elevationM: Number(editForm.elevationM),
+        airTemperature: Number(editForm.airTemperature),
+        groundTemperature: Number(editForm.groundTemperature),
+        barometricPressure: Number(editForm.barometricPressure),
+        windSpeed: Number(editForm.windSpeed),
+        windDirection: Number(editForm.windDirection),
+        sunshineWattsM2: Number(editForm.sunshineWattsM2),
+        rainfall24hMm: Number(editForm.rainfall24hMm),
+        calibrationNote: editForm.calibrationNote
+      });
+      if (res.ok) {
+        setIsEditPanelOpen(false);
+      } else if (res.error) {
+        setEditError(res.error);
+      }
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
   const reading = selectedStation.latestReading;
   const stats = selectedStation.localProcessingStats;
@@ -83,6 +152,16 @@ export const WeatherStationEdgeView: React.FC = () => {
                 <Globe className="w-3 h-3" />
                 {selectedStation.dataSource || 'Simulated Edge'}
               </span>
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded border flex items-center gap-1 ${
+                  hasEditAccess
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                }`}
+              >
+                {hasEditAccess ? <UserCheck className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                Owner: {selectedStation.assignedOperatorEmail || 'weather.operator@gmail.com'}
+              </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
               Autonomous embedded real-time software controller sampling meteorological instruments periodically, executing local quality control, and queueing telemetry for satellite transmission.
@@ -91,6 +170,32 @@ export const WeatherStationEdgeView: React.FC = () => {
 
           {/* Real-time Polling, Live Weather API Sync & Simulation Controller */}
           <div className="flex flex-wrap items-center gap-2.5 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800 self-start lg:self-auto">
+            {hasEditAccess ? (
+              <button
+                id="edge-edit-station-data-btn"
+                type="button"
+                onClick={() => (isEditPanelOpen ? setIsEditPanelOpen(false) : openEditPanel())}
+                className="px-3 py-1.5 rounded-md text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                title="Edit meteorological telemetry & station calibration data (Assigned Operator Only)"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                {isEditPanelOpen ? 'Close Data Editor' : 'Edit Station Data'}
+              </button>
+            ) : (
+              <span
+                id="edge-edit-locked-badge"
+                className="px-3 py-1.5 rounded-md text-xs font-medium bg-slate-900 text-amber-300 border border-amber-500/30 flex items-center gap-1.5"
+                title={`Assigned to ${selectedStation.assignedOperatorName || selectedStation.assignedOperatorEmail}. Only the assigned Weather Station Operator can edit this station's data.`}
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                <span>
+                  {currentUser?.role === 'station_operator'
+                    ? `Read-Only (Work of ${selectedStation.assignedOperatorEmail})`
+                    : `Edit Locked (${selectedStation.assignedOperatorEmail})`}
+                </span>
+              </span>
+            )}
+
             <button
               id="edge-sync-live-weather-btn"
               onClick={() => syncLiveWeather(selectedStation.id)}
@@ -133,6 +238,180 @@ export const WeatherStationEdgeView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Assigned Operator Telemetry Edit Form */}
+        {isEditPanelOpen && hasEditAccess && (
+          <form
+            id="operator-edit-telemetry-form"
+            onSubmit={handleSaveStationEdit}
+            className="mt-4 p-4 rounded-xl bg-slate-950/90 border border-emerald-500/40 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center gap-2 text-xs">
+                <UserCheck className="w-4 h-4 text-emerald-400" />
+                <span className="font-bold text-white">
+                  Assigned Operator Telemetry &amp; Calibration Editor ({selectedStation.id})
+                </span>
+                <span className="text-[11px] font-mono text-emerald-300">
+                  Authorized: {currentUser?.email}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEditPanelOpen(false)}
+                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Station Name</span>
+                <input
+                  type="text"
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Elevation (m)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editForm.elevationM}
+                  onChange={(e) => setEditForm({ ...editForm, elevationM: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Air Temp (°C)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editForm.airTemperature}
+                  onChange={(e) => setEditForm({ ...editForm, airTemperature: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Ground Temp (°C)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editForm.groundTemperature}
+                  onChange={(e) => setEditForm({ ...editForm, groundTemperature: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Pressure (hPa)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editForm.barometricPressure}
+                  onChange={(e) => setEditForm({ ...editForm, barometricPressure: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Wind Speed (km/h)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editForm.windSpeed}
+                  onChange={(e) => setEditForm({ ...editForm, windSpeed: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Wind Dir (0–360°)</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={editForm.windDirection}
+                  onChange={(e) => setEditForm({ ...editForm, windDirection: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Solar Flux (W/m²)</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={editForm.sunshineWattsM2}
+                  onChange={(e) => setEditForm({ ...editForm, sunshineWattsM2: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Rainfall 24h (mm)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editForm.rainfall24hMm}
+                  onChange={(e) => setEditForm({ ...editForm, rainfall24hMm: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  required
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Calibration Note</span>
+                <input
+                  type="text"
+                  placeholder="Field calibration check"
+                  value={editForm.calibrationNote}
+                  onChange={(e) => setEditForm({ ...editForm, calibrationNote: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setIsEditPanelOpen(false)}
+                className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                id="save-operator-edit-btn"
+                type="submit"
+                disabled={isSavingEdit}
+                className="px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {isSavingEdit ? 'Saving...' : 'Save Telemetry Changes'}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Station Switcher + Environmental Event Simulation Sandbox */}
         <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">

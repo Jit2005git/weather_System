@@ -23,7 +23,7 @@ public class UserRepository implements IUserRepository {
         List<UserAccountConfig> initialUsers = MockUserDataLoader.loadInitialUsers();
         for (UserAccountConfig user : initialUsers) {
             usersByEmail.put(user.getEmail().toLowerCase(), user);
-            usersByRole.put(user.getRole().toLowerCase(), user);
+            usersByRole.putIfAbsent(user.getRole().toLowerCase(), user);
         }
     }
 

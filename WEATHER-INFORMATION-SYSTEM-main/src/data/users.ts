@@ -20,13 +20,25 @@ export const SYSTEM_USERS: UserAccountConfig[] = [
   {
     id: 'role_station_oper',
     role: 'station_operator',
-    roleLabel: 'Weather Station Operator',
+    roleLabel: 'Weather Station Operator (North & West)',
     email: 'weather.operator@gmail.com',
     passwordHash: 'Operator@123',
-    title: 'Senior Weather Station Edge Operator',
+    title: 'Arjun Mehta — North & West Zone Operator',
     clearanceLevel: 'LEVEL-2 (Sensor Control & Field Operations)',
-    assignedJurisdiction: 'Western Cordillera & Arctic Stations',
+    assignedJurisdiction: 'North, West, Central & Himalayan India Stations',
     avatarInitials: 'SO',
+    landingTab: 'weather_station_edge'
+  },
+  {
+    id: 'role_station_oper_east',
+    role: 'station_operator',
+    roleLabel: 'Weather Station Operator (East & South)',
+    email: 'operator.east@gmail.com',
+    passwordHash: 'Operator2@123',
+    title: 'Priya Nair — East, NE & South Zone Operator',
+    clearanceLevel: 'LEVEL-2 (Sensor Control & Field Operations)',
+    assignedJurisdiction: 'East, Northeast, South & Island India Stations',
+    avatarInitials: 'OE',
     landingTab: 'weather_station_edge'
   },
   {

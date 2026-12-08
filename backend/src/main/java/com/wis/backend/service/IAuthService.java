@@ -14,4 +14,6 @@ public interface IAuthService {
     LoginResponse authenticate(LoginRequest request);
     List<SystemUser> getAllUsers();
     SystemUser switchRole(String role);
+    SystemUser switchAccount(String role, String email);
+    SystemUser resolveActor(String authorizationHeader, String userEmailHeader);
 }

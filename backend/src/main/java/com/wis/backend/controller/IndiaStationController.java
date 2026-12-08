@@ -2,7 +2,9 @@ package com.wis.backend.controller;
 
 import com.wis.backend.dto.ApiResponse;
 import com.wis.backend.dto.SelectIndianStationRequest;
+import com.wis.backend.model.SystemUser;
 import com.wis.backend.model.WeatherStation;
+import com.wis.backend.service.IAuthService;
 import com.wis.backend.service.IWeatherStationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -21,9 +23,11 @@ import java.util.List;
 @Tag(name = "All-India Weather Station Directory", description = "Browse IMD/AWS stations across all Indian states and select any city or observatory in India")
 public class IndiaStationController {
     private final IWeatherStationService weatherStationService;
+    private final IAuthService authService;
 
-    public IndiaStationController(IWeatherStationService weatherStationService) {
+    public IndiaStationController(IWeatherStationService weatherStationService, IAuthService authService) {
         this.weatherStationService = weatherStationService;
+        this.authService = authService;
     }
 
     @GetMapping("/stations")
@@ -43,8 +47,12 @@ public class IndiaStationController {
 
     @PostMapping("/stations/select")
     @Operation(summary = "Select or commission any Indian weather station", description = "Selects an existing Indian station or provisions a new one at the given Indian coordinates and immediately fetches live weather")
-    public ResponseEntity<ApiResponse<WeatherStation>> selectOrCreateStation(@RequestBody SelectIndianStationRequest request) {
-        WeatherStation station = weatherStationService.selectOrCreateIndianStation(request);
+    public ResponseEntity<ApiResponse<WeatherStation>> selectOrCreateStation(
+            @RequestBody SelectIndianStationRequest request,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        SystemUser actor = authService.resolveActor(authHeader, userEmail);
+        WeatherStation station = weatherStationService.selectOrCreateIndianStation(request, actor);
         return ResponseEntity.ok(ApiResponse.success("Selected Indian weather station: " + station.getName() + " (" + station.getState() + ")", station));
     }
 }
