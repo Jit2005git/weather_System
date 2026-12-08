@@ -7,13 +7,14 @@ public class LocationSearchResult {
     private double longitude;
     private double elevation;
     private String country;
-    private String admin1;
+    private String admin1; // State / UT
+    private String admin2; // District
     private String timezone;
 
     public LocationSearchResult() {}
 
     public LocationSearchResult(long id, String name, double latitude, double longitude,
-                                double elevation, String country, String admin1, String timezone) {
+                                double elevation, String country, String admin1, String admin2, String timezone) {
         this.id = id;
         this.name = name;
         this.latitude = latitude;
@@ -21,6 +22,7 @@ public class LocationSearchResult {
         this.elevation = elevation;
         this.country = country;
         this.admin1 = admin1;
+        this.admin2 = admin2;
         this.timezone = timezone;
     }
 
@@ -44,6 +46,9 @@ public class LocationSearchResult {
 
     public String getAdmin1() { return admin1; }
     public void setAdmin1(String admin1) { this.admin1 = admin1; }
+
+    public String getAdmin2() { return admin2; }
+    public void setAdmin2(String admin2) { this.admin2 = admin2; }
 
     public String getTimezone() { return timezone; }
     public void setTimezone(String timezone) { this.timezone = timezone; }

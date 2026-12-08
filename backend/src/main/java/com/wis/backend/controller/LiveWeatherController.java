@@ -13,11 +13,11 @@ import java.util.List;
 
 /**
  * ABSTRACTION:
- * Exposes live Open-Meteo meteorological API synchronization and location geocoding search.
+ * Exposes live Open-Meteo meteorological API synchronization and India-focused geocoding search.
  */
 @RestController
 @RequestMapping("/api/weather")
-@Tag(name = "Live External Weather API Integration", description = "Synchronize stations with real-time Open-Meteo meteorological data and search global locations")
+@Tag(name = "Live External Weather API Integration", description = "Synchronize stations with real-time Open-Meteo meteorological data and search any location in India")
 public class LiveWeatherController {
     private final IWeatherStationService weatherStationService;
 
@@ -29,13 +29,15 @@ public class LiveWeatherController {
     @Operation(summary = "Sync all stations with live Open-Meteo API", description = "Fetches real-time meteorological telemetry and 24h history for every station's GPS coordinates")
     public ResponseEntity<ApiResponse<List<WeatherStation>>> syncAllStations() {
         List<WeatherStation> updated = weatherStationService.syncAllStationsWithLiveWeather();
-        return ResponseEntity.ok(ApiResponse.success("Synchronized live Open-Meteo telemetry across " + updated.size() + " stations.", updated));
+        return ResponseEntity.ok(ApiResponse.success("Synchronized live Open-Meteo telemetry across " + updated.size() + " Indian stations.", updated));
     }
 
     @GetMapping("/search")
-    @Operation(summary = "Search real-world locations", description = "Queries Open-Meteo Geocoding API to resolve city, mountain, or region coordinates")
-    public ResponseEntity<ApiResponse<List<LocationSearchResult>>> searchLocations(@RequestParam String query) {
-        List<LocationSearchResult> results = weatherStationService.searchWeatherLocations(query);
+    @Operation(summary = "Search locations in India", description = "Queries Open-Meteo Geocoding API (default countryCode=IN) to resolve any city, hill station, or town in India")
+    public ResponseEntity<ApiResponse<List<LocationSearchResult>>> searchLocations(
+            @RequestParam String query,
+            @RequestParam(defaultValue = "IN") String country) {
+        List<LocationSearchResult> results = weatherStationService.searchWeatherLocations(query, country);
         return ResponseEntity.ok(ApiResponse.success("Found " + results.size() + " matching locations.", results));
     }
 }
