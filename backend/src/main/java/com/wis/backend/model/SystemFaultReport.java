@@ -1,5 +1,7 @@
 package com.wis.backend.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 public class SystemFaultReport {
     private String id;
     private String stationId;
@@ -27,6 +29,32 @@ public class SystemFaultReport {
         this.resolved = resolved;
         this.autoMitigated = autoMitigated;
         this.remediationAction = remediationAction;
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Marks this diagnostic fault as resolved.
+     */
+    public synchronized void resolve() {
+        this.resolved = true;
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Returns true when this fault is classified as critical severity.
+     */
+    @JsonIgnore
+    public boolean isCritical() {
+        return "critical".equalsIgnoreCase(this.severity);
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Returns a structured diagnostic summary of this fault report.
+     */
+    public String describe() {
+        String sev = severity != null ? severity.toUpperCase() : "UNKNOWN";
+        return "[" + sev + "] " + code + " (" + subsystem + "): " + message + " [resolved=" + resolved + "]";
     }
 
     public String getId() { return id; }

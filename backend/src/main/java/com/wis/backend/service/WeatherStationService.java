@@ -4,6 +4,7 @@ import com.wis.backend.data.MockStationDataLoader;
 import com.wis.backend.dto.CreateStationRequest;
 import com.wis.backend.dto.FleetSummaryResponse;
 import com.wis.backend.dto.LocationSearchResult;
+import com.wis.backend.dto.SelectIndianStationRequest;
 import com.wis.backend.model.*;
 import com.wis.backend.observer.StationTelemetryPublisher;
 import com.wis.backend.repository.IStationRepository;
@@ -20,13 +21,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
-import java.util.NoSuchElementException;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 /**
  * ABSTRACTION & POLYMORPHISM:
  * Implementation of IWeatherStationService leveraging Strategy, Factory, Observer,
- * Live Weather Provider Client, and Encapsulated Domain Models.
+ * Live Weather Provider Client, and Encapsulated Domain Models for the All-India Network.
  */
 @Service
 public class WeatherStationService implements IWeatherStationService {
@@ -59,9 +64,90 @@ public class WeatherStationService implements IWeatherStationService {
     }
 
     @Override
+    public List<WeatherStation> getIndianStations(String state, String terrain, String query) {
+        return stationRepository.findAll().stream()
+                .filter(s -> state == null || state.isBlank() || "all".equalsIgnoreCase(state)
+                        || (s.getState() != null && s.getState().equalsIgnoreCase(state.trim())))
+                .filter(s -> terrain == null || terrain.isBlank() || "all".equalsIgnoreCase(terrain)
+                        || (s.getTerrain() != null && s.getTerrain().equalsIgnoreCase(terrain.trim())))
+                .filter(s -> {
+                    if (query == null || query.isBlank()) return true;
+                    String q = query.trim().toLowerCase();
+                    return (s.getName() != null && s.getName().toLowerCase().contains(q))
+                            || (s.getCode() != null && s.getCode().toLowerCase().contains(q))
+                            || (s.getState() != null && s.getState().toLowerCase().contains(q))
+                            || (s.getRegion() != null && s.getRegion().toLowerCase().contains(q))
+                            || (s.getId() != null && s.getId().toLowerCase().contains(q));
+                })
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<String> getIndianStates() {
+        return stationRepository.findAll().stream()
+                .map(WeatherStation::getState)
+                .filter(s -> s != null && !s.isBlank())
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
+    }
+
+    @Override
     public WeatherStation getStationById(String id) {
         return stationRepository.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Weather station not found with ID: " + id));
+    }
+
+    @Override
+    public synchronized WeatherStation selectOrCreateIndianStation(SelectIndianStationRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Selection request cannot be null.");
+        }
+
+        // 1. Direct ID lookup
+        if (request.getStationId() != null && !request.getStationId().isBlank()) {
+            Optional<WeatherStation> byId = stationRepository.findById(request.getStationId().trim());
+            if (byId.isPresent()) {
+                WeatherStation existing = byId.get();
+                try {
+                    return syncStationWithLiveWeather(existing.getId());
+                } catch (Exception e) {
+                    return existing;
+                }
+            }
+        }
+
+        // 2. Match existing Indian station by coordinates (~5 km) or exact name
+        Optional<WeatherStation> matched = stationRepository.findAll().stream()
+                .filter(s -> {
+                    boolean coordMatch = Math.abs(s.getLatitude() - request.getLatitude()) < 0.05
+                            && Math.abs(s.getLongitude() - request.getLongitude()) < 0.05;
+                    boolean nameMatch = request.getName() != null && !request.getName().isBlank()
+                            && s.getName() != null
+                            && s.getName().equalsIgnoreCase(request.getName().trim());
+                    return coordMatch || nameMatch;
+                })
+                .findFirst();
+
+        if (matched.isPresent()) {
+            WeatherStation existing = matched.get();
+            try {
+                return syncStationWithLiveWeather(existing.getId());
+            } catch (Exception e) {
+                return existing;
+            }
+        }
+
+        // 3. Provision a new Indian station at the selected city/observatory coordinates
+        CreateStationRequest createReq = new CreateStationRequest();
+        createReq.setName(request.getName());
+        createReq.setState(request.getState() != null && !request.getState().isBlank() ? request.getState() : "India");
+        createReq.setRegion(inferIndianRegion(request.getState(), request.getLatitude(), request.getLongitude()));
+        createReq.setTerrain(inferIndianTerrain(request.getElevationM(), request.getState()));
+        createReq.setLatitude(request.getLatitude());
+        createReq.setLongitude(request.getLongitude());
+        createReq.setElevationM(request.getElevationM());
+        return createStation(createReq);
     }
 
     @Override
@@ -77,18 +163,24 @@ public class WeatherStationService implements IWeatherStationService {
             id = "WS-" + nextNumber;
         }
 
-        String codePrefix = request.getName().replaceAll("[^A-Za-z]", "").toUpperCase();
-        codePrefix = codePrefix.length() >= 4 ? codePrefix.substring(0, 4) : (codePrefix + "STN").substring(0, 4);
+        String cleanPrefix = request.getName().replaceAll("[^A-Za-z]", "").toUpperCase();
+        cleanPrefix = cleanPrefix.length() >= 3 ? cleanPrefix.substring(0, 3) : (cleanPrefix + "IND").substring(0, 3);
         String code = (request.getCode() != null && !request.getCode().isBlank())
                 ? request.getCode().trim().toUpperCase()
-                : codePrefix + "-" + nextNumber;
+                : "IMD-" + cleanPrefix + "-" + nextNumber;
 
         WeatherStation station = new WeatherStation();
         station.setId(id);
         station.setCode(code);
         station.setName(request.getName().trim());
-        station.setRegion(request.getRegion() != null && !request.getRegion().isBlank() ? request.getRegion().trim() : "Live Telemetry Network");
-        station.setTerrain(request.getTerrain() != null && !request.getTerrain().isBlank() ? request.getTerrain().trim() : "Alpine Ridge");
+        station.setState(request.getState() != null && !request.getState().isBlank() ? request.getState().trim() : "India");
+        station.setCountry("India");
+        station.setRegion(request.getRegion() != null && !request.getRegion().isBlank()
+                ? request.getRegion().trim()
+                : inferIndianRegion(station.getState(), request.getLatitude(), request.getLongitude()));
+        station.setTerrain(request.getTerrain() != null && !request.getTerrain().isBlank()
+                ? request.getTerrain().trim()
+                : inferIndianTerrain(request.getElevationM(), station.getState()));
         station.setLatitude(request.getLatitude());
         station.setLongitude(request.getLongitude());
         station.setElevationM(request.getElevationM());
@@ -116,10 +208,10 @@ public class WeatherStationService implements IWeatherStationService {
 
         SatelliteCommunicationState sat = new SatelliteCommunicationState();
         sat.setLinkStatus("connected");
-        sat.setConstellation("Orbital-MetSat 4B");
+        sat.setConstellation("INSAT-3DR MetSat");
         sat.setSignalStrengthDbm(-74.0);
         sat.setSnrDb(19.8);
-        sat.setUplinkFrequencyMhz(401.65);
+        sat.setUplinkFrequencyMhz(402.75);
         sat.setDownlinkFrequencyMhz(468.82);
         sat.setLastUplinkTimestamp("Just now");
         sat.setNextPassCountdownSec(240);
@@ -128,11 +220,10 @@ public class WeatherStationService implements IWeatherStationService {
         sat.setTransmissionBitrateKbps(9.6);
         station.setSatellite(sat);
 
-        station.setLatestReading(new WeatherReadingPoint(Instant.now().toString(), "Now", 12.0, 10.5, 1013.2, 12.0, 180.0, "S", 250.0, 4.0, 0.0, 120, 0));
-        station.setHistory24h(MockStationDataLoader.generate24hHistory(12.0, 1013.2, 12.0, 0.0));
+        station.setLatestReading(new WeatherReadingPoint(Instant.now().toString(), "Now", 22.0, 20.5, 1012.0, 12.0, 180.0, "S", 250.0, 4.0, 0.0, 120, 0));
+        station.setHistory24h(MockStationDataLoader.generate24hHistory(22.0, 1012.0, 12.0, 0.0));
         station.setLocalProcessingStats(new LocalProcessingStats(1440, 2, 6.0, 32.0));
 
-        // Attempt immediate live weather sync from Open-Meteo
         try {
             WeatherProviderClient.WeatherFetchResult liveData = weatherProviderClient.fetchLiveWeather(
                     station.getLatitude(), station.getLongitude());
@@ -141,13 +232,14 @@ public class WeatherStationService implements IWeatherStationService {
             }
             station.applyLiveWeather(liveData.getLatestReading(), liveData.getHistory24h(), liveData.getProviderName());
         } catch (Exception e) {
-            logger.warn("Created station {} using baseline telemetry (live weather sync failed: {})", id, e.getMessage());
+            logger.warn("Created Indian station {} using baseline telemetry (live weather sync failed: {})", id, e.getMessage());
             station.syncInstrumentReadingsFromLatest();
         }
 
         stationRepository.save(station);
         auditLogService.recordLog("system_administrator", "System Administrator", "system.admin@gmail.com",
-                "Commissioned live weather station " + id + " (" + station.getName() + ")", "Fleet Provisioning", "SUCCESS");
+                "Commissioned Indian weather station " + id + " (" + station.getName() + ", " + station.getState() + ")",
+                "All-India Fleet Provisioning", "SUCCESS");
         return station;
     }
 
@@ -241,7 +333,7 @@ public class WeatherStationService implements IWeatherStationService {
 
         stationRepository.save(station);
         auditLogService.recordLog("maintenance_engineer", "Maintenance Engineer", "maintenance.engineer@gmail.com",
-                "Executed satellite burst telemetry sync on " + stationId + " (" + flushed + " queued packets flushed)",
+                "Executed INSAT satellite burst telemetry sync on " + stationId + " (" + flushed + " queued packets flushed)",
                 "Satellite Ground Uplink", "SUCCESS");
         return station;
     }
@@ -280,36 +372,52 @@ public class WeatherStationService implements IWeatherStationService {
         stationRepository.save(station);
         telemetryPublisher.notifyObservers(station);
         auditLogService.recordLog("data_manager", "Data Manager", "data.manager@gmail.com",
-                "Synchronized live meteorological telemetry for " + stationId + " via " + result.getProviderName(),
+                "Synchronized live meteorological telemetry for " + station.getName() + " (" + stationId + ") via " + result.getProviderName(),
                 "External Weather API", "SUCCESS");
         return station;
     }
 
     @Override
-    public synchronized List<WeatherStation> syncAllStationsWithLiveWeather() {
+    public List<WeatherStation> syncAllStationsWithLiveWeather() {
         List<WeatherStation> stations = stationRepository.findAll();
-        int syncedCount = 0;
-        for (WeatherStation station : stations) {
-            try {
-                WeatherProviderClient.WeatherFetchResult result = weatherProviderClient.fetchLiveWeather(
-                        station.getLatitude(), station.getLongitude());
-                station.applyLiveWeather(result.getLatestReading(), result.getHistory24h(), result.getProviderName());
-                stationRepository.save(station);
-                telemetryPublisher.notifyObservers(station);
-                syncedCount++;
-            } catch (Exception e) {
-                logger.warn("Live weather sync skipped for {} ({}): {}", station.getId(), station.getName(), e.getMessage());
-            }
+        AtomicInteger syncedCount = new AtomicInteger(0);
+
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<CompletableFuture<Void>> futures = stations.stream()
+                    .map(station -> CompletableFuture.runAsync(() -> {
+                        try {
+                            WeatherProviderClient.WeatherFetchResult result = weatherProviderClient.fetchLiveWeather(
+                                    station.getLatitude(), station.getLongitude());
+                            station.applyLiveWeather(result.getLatestReading(), result.getHistory24h(), result.getProviderName());
+                            stationRepository.save(station);
+                            telemetryPublisher.notifyObservers(station);
+                            syncedCount.incrementAndGet();
+                        } catch (Exception e) {
+                            logger.warn("Live weather sync skipped for {} ({}): {}", station.getId(), station.getName(), e.getMessage());
+                        }
+                    }, pool))
+                    .collect(Collectors.toList());
+
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        } finally {
+            pool.shutdown();
         }
+
         auditLogService.recordLog("data_manager", "Data Manager", "data.manager@gmail.com",
-                "Synchronized live Open-Meteo weather data across " + syncedCount + "/" + stations.size() + " stations",
-                "External Weather API", syncedCount > 0 ? "SUCCESS" : "WARN");
+                "Synchronized live Open-Meteo weather data across " + syncedCount.get() + "/" + stations.size() + " Indian stations",
+                "External Weather API", syncedCount.get() > 0 ? "SUCCESS" : "WARN");
         return stationRepository.findAll();
     }
 
     @Override
     public List<LocationSearchResult> searchWeatherLocations(String query) {
-        return weatherProviderClient.searchLocations(query);
+        return searchWeatherLocations(query, "IN");
+    }
+
+    @Override
+    public List<LocationSearchResult> searchWeatherLocations(String query, String countryCode) {
+        return weatherProviderClient.searchLocations(query, countryCode);
     }
 
     @Override
@@ -327,8 +435,12 @@ public class WeatherStationService implements IWeatherStationService {
         List<WeatherStation> stations = getAllStations();
         FleetSummaryResponse summary = new FleetSummaryResponse();
 
-        summary.setTotalStations(348);
+        summary.setTotalStations(stations.size());
         summary.setReportingLive(stations.size());
+        summary.setStatesCovered(getIndianStates().size());
+        summary.setLiveSyncedCount((int) stations.stream()
+                .filter(s -> s.getDataSource() != null && s.getDataSource().contains("Open-Meteo"))
+                .count());
 
         if (stations.isEmpty()) {
             return summary;
@@ -379,5 +491,50 @@ public class WeatherStationService implements IWeatherStationService {
         summary.setWarningFaults(warning);
 
         return summary;
+    }
+
+    private String inferIndianRegion(String state, double lat, double lon) {
+        if (state != null) {
+            String s = state.toLowerCase();
+            if (s.contains("ladakh") || s.contains("jammu") || s.contains("kashmir") || s.contains("himachal") || s.contains("uttarakhand")) {
+                return "Himalayan North";
+            }
+            if (s.contains("assam") || s.contains("meghalaya") || s.contains("sikkim") || s.contains("arunachal")
+                    || s.contains("nagaland") || s.contains("manipur") || s.contains("mizoram") || s.contains("tripura")) {
+                return "Northeast India";
+            }
+            if (s.contains("andaman") || s.contains("lakshadweep")) {
+                return "Island Territories";
+            }
+            if (s.contains("kerala") || s.contains("tamil") || s.contains("karnataka") || s.contains("andhra") || s.contains("telangana") || s.contains("puducherry")) {
+                return "South India";
+            }
+            if (s.contains("maharashtra") || s.contains("gujarat") || s.contains("goa") || s.contains("rajasthan")) {
+                return "West India";
+            }
+            if (s.contains("west bengal") || s.contains("odisha") || s.contains("bihar") || s.contains("jharkhand")) {
+                return "East India";
+            }
+            if (s.contains("madhya") || s.contains("chhattisgarh")) {
+                return "Central India";
+            }
+        }
+        if (lat > 28.0) return "North India";
+        if (lon > 88.0) return "Northeast India";
+        if (lat < 18.0) return "South India";
+        return "Central India";
+    }
+
+    private String inferIndianTerrain(double elevationM, String state) {
+        if (elevationM >= 1200) return "Himalayan";
+        if (state != null) {
+            String s = state.toLowerCase();
+            if (s.contains("andaman") || s.contains("lakshadweep")) return "Island Territory";
+            if (s.contains("kerala") || s.contains("goa") || s.contains("odisha") || s.contains("tamil")) return "Coastal";
+            if (s.contains("rajasthan")) return "Thar Desert";
+            if (s.contains("meghalaya") || s.contains("assam") || s.contains("arunachal") || s.contains("mizoram")) return "Northeast Hills";
+            if (s.contains("karnataka") || s.contains("telangana") || s.contains("maharashtra") || s.contains("madhya")) return "Deccan Plateau";
+        }
+        return "Indo-Gangetic Plain";
     }
 }

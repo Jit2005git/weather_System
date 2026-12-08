@@ -26,16 +26,18 @@ import { WindRose } from './WindRose';
 export const DataManagementArchiveView: React.FC = () => {
   const {
     stations,
+    indianStates,
     selectedStation,
     setSelectedStationId,
     exportStationData,
     syncLiveWeather,
     isSyncingWeather,
     searchWeatherLocations,
-    addLiveStation
+    selectIndianLocation
   } = useWeatherSystem();
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [stateFilter, setStateFilter] = useState<string>('all');
   const [terrainFilter, setTerrainFilter] = useState<string>('all');
   const [selectedChartMetric, setSelectedChartMetric] = useState<'temperature' | 'pressure' | 'rain' | 'wind' | 'sunshine'>('temperature');
   const [locationQuery, setLocationQuery] = useState('');
@@ -55,11 +57,10 @@ export const DataManagementArchiveView: React.FC = () => {
   };
 
   const handleAddLocationStation = async (loc: LocationSearchResult) => {
-    const region = [loc.admin1, loc.country].filter(Boolean).join(', ') || 'Global Network';
-    const created = await addLiveStation({
+    const created = await selectIndianLocation({
       name: loc.name,
-      region,
-      terrain: loc.elevation > 1500 ? 'Alpine Ridge' : 'Coastal Fjord',
+      state: loc.admin1 || 'India',
+      district: loc.admin2,
       latitude: loc.latitude,
       longitude: loc.longitude,
       elevationM: loc.elevation || 0
@@ -73,18 +74,21 @@ export const DataManagementArchiveView: React.FC = () => {
   // Filter stations
   const filteredStations = useMemo(() => {
     return stations.filter((s) => {
+      const q = searchTerm.toLowerCase();
       const matchSearch =
-        s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        s.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        s.region.toLowerCase().includes(searchTerm.toLowerCase());
+        s.name.toLowerCase().includes(q) ||
+        s.code.toLowerCase().includes(q) ||
+        s.region.toLowerCase().includes(q) ||
+        (s.state && s.state.toLowerCase().includes(q));
+      const matchState = stateFilter === 'all' || (s.state && s.state.toLowerCase() === stateFilter.toLowerCase());
       const matchTerrain = terrainFilter === 'all' || s.terrain === terrainFilter;
-      return matchSearch && matchTerrain;
+      return matchSearch && matchState && matchTerrain;
     });
-  }, [stations, searchTerm, terrainFilter]);
+  }, [stations, searchTerm, stateFilter, terrainFilter]);
 
   // Fleet-wide calculations
   const fleetStats = useMemo(() => {
-    const totalStations = 348; // Government deployment scale as per spec
+    const totalStations = stations.length;
     const reportingLive = stations.length;
     const avgAirTemp = +(stations.reduce((acc, s) => acc + s.latestReading.airTemperature, 0) / stations.length).toFixed(1);
     const avgGroundTemp = +(stations.reduce((acc, s) => acc + s.latestReading.groundTemperature, 0) / stations.length).toFixed(1);
@@ -216,7 +220,7 @@ export const DataManagementArchiveView: React.FC = () => {
           <div className="flex items-center gap-2">
             <Globe className="w-5 h-5 text-cyan-400" />
             <h3 className="text-base font-bold text-white tracking-wide">
-              Wilderness Geographic Telemetry Network
+              All-India Meteorological Telemetry Network ({indianStates.length} States &amp; UTs)
             </h3>
           </div>
 
@@ -226,35 +230,49 @@ export const DataManagementArchiveView: React.FC = () => {
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search station or region..."
+                placeholder="Filter city, state, or code..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-8 pr-3 py-1 bg-slate-950 text-xs rounded-lg border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-48"
+                className="pl-8 pr-3 py-1 bg-slate-950 text-xs rounded-lg border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-44"
               />
             </div>
+
+            <select
+              value={stateFilter}
+              onChange={(e) => setStateFilter(e.target.value)}
+              className="py-1 px-2.5 bg-slate-950 text-xs rounded-lg border border-slate-800 text-slate-300 focus:outline-none focus:border-cyan-500"
+            >
+              <option value="all">All Indian States</option>
+              {indianStates.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
 
             <select
               value={terrainFilter}
               onChange={(e) => setTerrainFilter(e.target.value)}
               className="py-1 px-2.5 bg-slate-950 text-xs rounded-lg border border-slate-800 text-slate-300 focus:outline-none focus:border-cyan-500"
             >
-              <option value="all">All Terrains</option>
-              <option value="Alpine Ridge">Alpine Ridge</option>
-              <option value="Arctic Tundra">Arctic Tundra</option>
-              <option value="Taiga Valley">Taiga Valley</option>
-              <option value="Coastal Fjord">Coastal Fjord</option>
-              <option value="High Desert">High Desert</option>
-              <option value="Glacier Pass">Glacier Pass</option>
+              <option value="all">All Climate Zones</option>
+              <option value="Coastal">Coastal</option>
+              <option value="Himalayan">Himalayan</option>
+              <option value="Deccan Plateau">Deccan Plateau</option>
+              <option value="Indo-Gangetic Plain">Indo-Gangetic Plain</option>
+              <option value="Thar Desert">Thar Desert</option>
+              <option value="Northeast Hills">Northeast Hills</option>
+              <option value="Island Territory">Island Territory</option>
             </select>
           </div>
         </div>
 
-        {/* Add Real-World Weather Station via Open-Meteo Geocoding */}
+        {/* Add Any Real-World Indian Weather Station via Open-Meteo Geocoding */}
         <form onSubmit={handleLocationSearch} className="p-3 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="text-xs">
-              <span className="font-semibold text-white">Commission Live Weather Station (Open-Meteo Geocoding API):</span>{' '}
-              <span className="text-slate-400">Search any real-world city, peak, or region to stream live meteorological data.</span>
+              <span className="font-semibold text-white">Select Any City / Station in India (Open-Meteo India Geocoding):</span>{' '}
+              <span className="text-slate-400">Search any Indian city, hill station, or town to commission and stream live telemetry.</span>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -262,7 +280,7 @@ export const DataManagementArchiveView: React.FC = () => {
                 type="text"
                 value={locationQuery}
                 onChange={(e) => setLocationQuery(e.target.value)}
-                placeholder="e.g. Reykjavik, Tokyo, Denver..."
+                placeholder="e.g. Varanasi, Ooty, Darjeeling, Surat..."
                 className="px-3 py-1.5 bg-slate-900 text-xs rounded-lg border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-56"
               />
               <button
@@ -331,11 +349,11 @@ export const DataManagementArchiveView: React.FC = () => {
                       ></span>
                     </div>
                     <h4 className="text-sm font-semibold text-white mt-0.5">{stn.name}</h4>
-                    <p className="text-[11px] text-slate-400">{stn.region} • {stn.terrain}</p>
+                    <p className="text-[11px] text-slate-400">{stn.state ? `${stn.state} • ` : ''}{stn.region} • {stn.terrain}</p>
                   </div>
 
                   <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800">
-                    {stn.elevationM}m
+                    {Math.round(stn.elevationM)}m
                   </span>
                 </div>
 
@@ -364,7 +382,9 @@ export const DataManagementArchiveView: React.FC = () => {
                 </div>
 
                 <div className="mt-2 text-[10px] text-slate-500 flex justify-between items-center">
-                  <span>GPS: {stn.latitude.toFixed(2)}°N, {Math.abs(stn.longitude).toFixed(2)}°W</span>
+                  <span>
+                    GPS: {Math.abs(stn.latitude).toFixed(2)}°{stn.latitude >= 0 ? 'N' : 'S'}, {Math.abs(stn.longitude).toFixed(2)}°{stn.longitude >= 0 ? 'E' : 'W'}
+                  </span>
                   <span className={isSelected ? 'text-cyan-400 font-semibold' : 'text-slate-400'}>
                     {isSelected ? 'Currently Selected' : 'Click to Inspect'}
                   </span>

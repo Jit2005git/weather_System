@@ -20,7 +20,7 @@ import java.util.List;
 /**
  * ADAPTER / STRATEGY IMPLEMENTATION:
  * Connects to the public Open-Meteo Forecast & Geocoding APIs to retrieve
- * live meteorological observations and 24-hour historical series.
+ * live meteorological observations and 24-hour historical series for India and global coordinates.
  */
 @Component
 public class OpenMeteoWeatherClient implements WeatherProviderClient {
@@ -50,7 +50,7 @@ public class OpenMeteoWeatherClient implements WeatherProviderClient {
                 .queryParam("hourly", "temperature_2m,soil_temperature_0cm,surface_pressure,wind_speed_10m,wind_direction_10m,shortwave_radiation,rain")
                 .queryParam("past_hours", 24)
                 .queryParam("forecast_hours", 1)
-                .queryParam("timezone", "auto")
+                .queryParam("timezone", "Asia/Kolkata")
                 .build()
                 .toUri();
 
@@ -150,18 +150,26 @@ public class OpenMeteoWeatherClient implements WeatherProviderClient {
 
     @Override
     public List<LocationSearchResult> searchLocations(String query) {
+        return searchLocations(query, "IN");
+    }
+
+    @Override
+    public List<LocationSearchResult> searchLocations(String query, String countryCode) {
         if (query == null || query.trim().length() < 2) {
             return Collections.emptyList();
         }
 
-        URI uri = UriComponentsBuilder.fromUriString(GEOCODING_URL)
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(GEOCODING_URL)
                 .queryParam("name", query.trim())
-                .queryParam("count", 8)
+                .queryParam("count", 10)
                 .queryParam("language", "en")
-                .queryParam("format", "json")
-                .build()
-                .encode()
-                .toUri();
+                .queryParam("format", "json");
+
+        if (countryCode != null && !countryCode.isBlank() && !"ALL".equalsIgnoreCase(countryCode)) {
+            builder.queryParam("countryCode", countryCode.trim().toUpperCase());
+        }
+
+        URI uri = builder.build().encode().toUri();
 
         String body = restClient.get()
                 .uri(uri)
@@ -183,9 +191,10 @@ public class OpenMeteoWeatherClient implements WeatherProviderClient {
                         item.path("latitude").asDouble(),
                         item.path("longitude").asDouble(),
                         item.path("elevation").asDouble(0.0),
-                        item.path("country").asText(""),
+                        item.path("country").asText("India"),
                         item.path("admin1").asText(""),
-                        item.path("timezone").asText("UTC")
+                        item.path("admin2").asText(""),
+                        item.path("timezone").asText("Asia/Kolkata")
                 ));
             }
             return locations;

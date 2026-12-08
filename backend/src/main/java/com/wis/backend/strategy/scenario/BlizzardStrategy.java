@@ -17,6 +17,11 @@ public class BlizzardStrategy implements WeatherScenarioStrategy {
     }
 
     @Override
+    public String describe() {
+        return "Simulates an arctic blizzard (-28.4 C, 64 km/h wind) with anti-icing heating load.";
+    }
+
+    @Override
     public void execute(WeatherStation station) {
         WeatherReadingPoint reading = station.getLatestReading();
         reading.setAirTemperature(-28.4);

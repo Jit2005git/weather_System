@@ -7,7 +7,7 @@ import java.util.List;
 
 /**
  * ABSTRACTION & ADAPTER/STRATEGY PATTERN:
- * Contract for external meteorological API providers (e.g., Open-Meteo, OpenWeatherMap).
+ * Contract for external meteorological API providers (e.g., Open-Meteo, IMD / OpenWeather).
  */
 public interface WeatherProviderClient {
     String getProviderName();
@@ -15,6 +15,8 @@ public interface WeatherProviderClient {
     WeatherFetchResult fetchLiveWeather(double latitude, double longitude);
 
     List<LocationSearchResult> searchLocations(String query);
+
+    List<LocationSearchResult> searchLocations(String query, String countryCode);
 
     class WeatherFetchResult {
         private final WeatherReadingPoint latestReading;

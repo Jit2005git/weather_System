@@ -136,7 +136,7 @@ export const WeatherStationEdgeView: React.FC = () => {
 
         {/* Station Switcher + Environmental Event Simulation Sandbox */}
         <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-slate-400 font-medium mr-1">Station:</span>
+          <span className="text-slate-400 font-medium mr-1">India Station:</span>
           <select
             id="edge-station-selector"
             value={selectedStation.id}
@@ -145,7 +145,7 @@ export const WeatherStationEdgeView: React.FC = () => {
           >
             {stations.map((stn) => (
               <option key={stn.id} value={stn.id}>
-                {stn.id} — {stn.name} ({stn.latestReading.airTemperature}°C)
+                {stn.id} — {stn.name} ({stn.state || stn.region}) · {stn.latestReading.airTemperature}°C
               </option>
             ))}
           </select>

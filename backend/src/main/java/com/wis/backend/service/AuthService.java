@@ -39,7 +39,7 @@ public class AuthService implements IAuthService {
         }
 
         UserAccountConfig user = userOpt.get();
-        if (!user.getPasswordHash().equals(request.getPassword())) {
+        if (!user.verifyPassword(request.getPassword())) {
             throw new IllegalArgumentException("Invalid credentials: Incorrect password.");
         }
 

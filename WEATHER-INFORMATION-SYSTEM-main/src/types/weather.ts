@@ -103,8 +103,10 @@ export interface WeatherStation {
   id: string;
   code: string;
   name: string;
+  state?: string;
+  country?: string;
   region: string;
-  terrain: 'Alpine Ridge' | 'Arctic Tundra' | 'Taiga Valley' | 'High Desert' | 'Coastal Fjord' | 'Glacier Pass';
+  terrain: string;
   latitude: number;
   longitude: number;
   elevationM: number;
@@ -159,14 +161,26 @@ export interface LocationSearchResult {
   elevation: number;
   country: string;
   admin1: string;
+  admin2?: string;
   timezone: string;
 }
 
 export interface CreateStationPayload {
   code?: string;
   name: string;
-  region: string;
-  terrain: string;
+  state?: string;
+  region?: string;
+  terrain?: string;
+  latitude: number;
+  longitude: number;
+  elevationM: number;
+}
+
+export interface SelectIndianStationPayload {
+  stationId?: string;
+  name: string;
+  state?: string;
+  district?: string;
   latitude: number;
   longitude: number;
   elevationM: number;

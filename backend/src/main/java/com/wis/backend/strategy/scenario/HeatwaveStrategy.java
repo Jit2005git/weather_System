@@ -17,6 +17,11 @@ public class HeatwaveStrategy implements WeatherScenarioStrategy {
     }
 
     @Override
+    public String describe() {
+        return "Simulates an intense heatwave (36.8 C, 980 W/m2 irradiance) with peak solar harvesting.";
+    }
+
+    @Override
     public void execute(WeatherStation station) {
         WeatherReadingPoint reading = station.getLatestReading();
         reading.setAirTemperature(36.8);

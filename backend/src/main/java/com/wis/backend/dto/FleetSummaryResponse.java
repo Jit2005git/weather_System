@@ -3,6 +3,8 @@ package com.wis.backend.dto;
 public class FleetSummaryResponse {
     private int totalStations;
     private int reportingLive;
+    private int statesCovered;
+    private int liveSyncedCount;
     private double avgAirTemp;
     private double avgGroundTemp;
     private double maxWind;
@@ -19,6 +21,12 @@ public class FleetSummaryResponse {
 
     public int getReportingLive() { return reportingLive; }
     public void setReportingLive(int reportingLive) { this.reportingLive = reportingLive; }
+
+    public int getStatesCovered() { return statesCovered; }
+    public void setStatesCovered(int statesCovered) { this.statesCovered = statesCovered; }
+
+    public int getLiveSyncedCount() { return liveSyncedCount; }
+    public void setLiveSyncedCount(int liveSyncedCount) { this.liveSyncedCount = liveSyncedCount; }
 
     public double getAvgAirTemp() { return avgAirTemp; }
     public void setAvgAirTemp(double avgAirTemp) { this.avgAirTemp = avgAirTemp; }

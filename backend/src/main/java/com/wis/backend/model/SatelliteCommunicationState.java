@@ -21,6 +21,14 @@ public class SatelliteCommunicationState {
 
     /**
      * ENCAPSULATION:
+     * Enqueues a telemetry packet into the store-and-forward orbital uplink buffer.
+     */
+    public synchronized void bufferPacket() {
+        this.queuedPackets++;
+    }
+
+    /**
+     * ENCAPSULATION:
      * Executes orbital burst telemetry transmission and flushes queued packets.
      */
     public synchronized int burstSync() {

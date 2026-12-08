@@ -1,4 +1,4 @@
-import { CreateStationPayload, LocationSearchResult } from '../types/weather';
+import { CreateStationPayload, LocationSearchResult, SelectIndianStationPayload } from '../types/weather';
 
 const API_BASE = '/api';
 
@@ -105,8 +105,28 @@ export const weatherApi = {
     });
   },
 
-  async searchLocations(query: string) {
-    return request<LocationSearchResult[]>(`/weather/search?query=${encodeURIComponent(query)}`);
+  async searchLocations(query: string, country = 'IN') {
+    return request<LocationSearchResult[]>(`/weather/search?query=${encodeURIComponent(query)}&country=${encodeURIComponent(country)}`);
+  },
+
+  // Pan-India Station Directory
+  async getIndianStations(state = '', terrain = '', query = '') {
+    const params = new URLSearchParams();
+    if (state && state !== 'all') params.set('state', state);
+    if (terrain && terrain !== 'all') params.set('terrain', terrain);
+    if (query) params.set('query', query);
+    return request<any[]>(`/india/stations?${params.toString()}`);
+  },
+
+  async getIndianStates() {
+    return request<string[]>('/india/states');
+  },
+
+  async selectOrCreateIndianStation(payload: SelectIndianStationPayload) {
+    return request<any>('/india/stations/select', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   async exportStationArchive(stationId: string, format: 'json' | 'csv'): Promise<string | null> {

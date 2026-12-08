@@ -8,5 +8,6 @@ import com.wis.backend.model.WeatherStation;
  */
 public interface WeatherScenarioStrategy {
     String getScenarioName();
+    String describe();
     void execute(WeatherStation station);
 }

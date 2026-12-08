@@ -4,15 +4,17 @@ import com.wis.backend.data.MockStationDataLoader;
 import com.wis.backend.model.WeatherStation;
 import org.springframework.stereotype.Repository;
 
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * INHERITANCE / INTERFACE IMPLEMENTATION:
- * Implements IStationRepository using thread-safe concurrent in-memory store.
+ * Implements IStationRepository using thread-safe concurrent in-memory store
+ * with deterministic ordering across the Pan-India station network.
  */
 @Repository
 public class StationRepository implements IStationRepository {
@@ -27,7 +29,9 @@ public class StationRepository implements IStationRepository {
 
     @Override
     public List<WeatherStation> findAll() {
-        return new ArrayList<>(stations.values());
+        return stations.values().stream()
+                .sorted(Comparator.comparing(WeatherStation::getId))
+                .collect(Collectors.toList());
     }
 
     @Override

@@ -10,6 +10,7 @@ import java.util.List;
  * Audit logging service contract.
  */
 public interface IAuditLogService {
+    List<AuditLogEntry> getLogs();
     List<AuditLogEntry> getAuditLogs(String userRoleFilter);
     AuditLogEntry recordLog(AuditLogRequest request);
     AuditLogEntry recordLog(String userRole, String roleLabel, String email, String action, String subsystem, String status);

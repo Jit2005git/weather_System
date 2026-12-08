@@ -18,6 +18,11 @@ public class SensorFailureStrategy implements WeatherScenarioStrategy {
     }
 
     @Override
+    public String describe() {
+        return "Injects a primary anemometer transducer fault requiring standby instrument cutover.";
+    }
+
+    @Override
     public void execute(WeatherStation station) {
         for (InstrumentConfig inst : station.getInstruments()) {
             if ("wind_speed".equalsIgnoreCase(inst.getType()) && !inst.isBackup()) {

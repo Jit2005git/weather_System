@@ -14,8 +14,10 @@ public class WeatherStation {
     private String id;
     private String code;
     private String name;
+    private String state;
+    private String country = "India";
     private String region;
-    private String terrain; // Alpine Ridge, Arctic Tundra, Taiga Valley, High Desert, Coastal Fjord, Glacier Pass
+    private String terrain; // Coastal, Himalayan, Deccan Plateau, Indo-Gangetic Plain, Thar Desert, Northeast Hills, Island Territory
     private double latitude;
     private double longitude;
     private double elevationM;
@@ -34,6 +36,21 @@ public class WeatherStation {
     private LocalProcessingStats localProcessingStats;
 
     public WeatherStation() {}
+
+    /**
+     * ENCAPSULATION:
+     * Registers a meteorological instrument on this station if non-null and not already present.
+     */
+    public synchronized void addInstrument(InstrumentConfig instrument) {
+        if (instrument == null) {
+            return;
+        }
+        boolean exists = instrument.getId() != null && this.instruments.stream()
+                .anyMatch(existing -> instrument.getId().equalsIgnoreCase(existing.getId()));
+        if (!exists) {
+            this.instruments.add(instrument);
+        }
+    }
 
     /**
      * ENCAPSULATION:
@@ -57,7 +74,7 @@ public class WeatherStation {
             if (!fault.isResolved() && "Instruments".equalsIgnoreCase(fault.getSubsystem()) &&
                     fault.getRemediationAction() != null &&
                     fault.getRemediationAction().toLowerCase().contains("backup")) {
-                fault.setResolved(true);
+                fault.resolve();
                 fault.setRemediationAction("Resolved: Switched to backup instrument (" + switchedName + ")");
             }
         }
@@ -140,7 +157,7 @@ public class WeatherStation {
         boolean found = false;
         for (SystemFaultReport fault : this.faults) {
             if (fault.getId().equalsIgnoreCase(faultId)) {
-                fault.setResolved(true);
+                fault.resolve();
                 found = true;
             }
         }
@@ -174,6 +191,12 @@ public class WeatherStation {
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
+
+    public String getState() { return state; }
+    public void setState(String state) { this.state = state; }
+
+    public String getCountry() { return country; }
+    public void setCountry(String country) { this.country = country; }
 
     public String getRegion() { return region; }
     public void setRegion(String region) { this.region = region; }

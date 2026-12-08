@@ -3,11 +3,15 @@ package com.wis.backend;
 import com.wis.backend.dto.LoginRequest;
 import com.wis.backend.dto.LoginResponse;
 import com.wis.backend.model.InstrumentConfig;
+import com.wis.backend.model.SatelliteCommunicationState;
+import com.wis.backend.model.SystemFaultReport;
+import com.wis.backend.model.UserAccountConfig;
 import com.wis.backend.model.WeatherStation;
 import com.wis.backend.model.instrument.BaseInstrument;
 import com.wis.backend.model.instrument.WindSpeedInstrument;
 import com.wis.backend.observer.TelemetryObserver;
 import com.wis.backend.observer.StationTelemetryPublisher;
+import com.wis.backend.service.IAuditLogService;
 import com.wis.backend.service.IAuthService;
 import com.wis.backend.service.IWeatherStationService;
 import com.wis.backend.strategy.export.TelemetryExporter;
@@ -36,6 +40,9 @@ class WeatherBackendApplicationTests {
     private IAuthService authService;
 
     @Autowired
+    private IAuditLogService auditLogService;
+
+    @Autowired
     private TelemetryExporterFactory exporterFactory;
 
     @Autowired
@@ -61,9 +68,11 @@ class WeatherBackendApplicationTests {
 
         WeatherStation ws101 = weatherStationService.getStationById("WS-101");
         assertNotNull(ws101);
-        assertEquals("Mount Sentinel High Peak", ws101.getName());
-        assertEquals("Alpine Ridge", ws101.getTerrain());
+        assertEquals("New Delhi (Safdarjung)", ws101.getName());
+        assertEquals("Delhi", ws101.getState());
+        assertEquals("India", ws101.getCountry());
         assertEquals(75.0, ws101.getPower().getHighWindCutoffThresholdKmh());
+        assertTrue(stations.size() >= 25, "Pan-India IMD catalog should contain at least 25 stations");
     }
 
     @Test
@@ -206,4 +215,68 @@ class WeatherBackendApplicationTests {
                 .orElse(-1.0);
         assertEquals(22.0, windSensorReading);
     }
+
+    @Test
+    void testIndiaCatalogFilteringAndStates() {
+        List<String> states = weatherStationService.getIndianStates();
+        assertTrue(states.contains("Delhi"));
+        assertTrue(states.contains("Maharashtra"));
+        assertTrue(states.contains("Kerala"));
+        assertTrue(states.contains("Ladakh"));
+
+        List<WeatherStation> maharashtraStations = weatherStationService.getIndianStations("Maharashtra", null, null);
+        assertTrue(maharashtraStations.size() >= 3, "Maharashtra should have Mumbai, Pune, Nagpur");
+
+        List<WeatherStation> lehSearch = weatherStationService.getIndianStations(null, null, "Leh");
+        assertEquals(1, lehSearch.size());
+        assertEquals("WS-103", lehSearch.get(0).getId());
+    }
+
+    @Test
+    void testReportAlignedDomainAndServiceBehaviors() {
+        WeatherStation station = new WeatherStation();
+        InstrumentConfig extraInst = new InstrumentConfig(
+                "inst-extra", "air_temperature", "Aux RTD", "PT100", false, true,
+                "healthy", "v1.0.0", 1.0, 25.0, "C", -80.0, 70.0, 0, "2026-01-01", "Aux");
+        station.addInstrument(extraInst);
+        station.addInstrument(extraInst);
+        assertEquals(1, station.getInstruments().size());
+
+        SatelliteCommunicationState sat = new SatelliteCommunicationState();
+        sat.setLinkStatus("connected");
+        sat.setQueuedPackets(2);
+        sat.bufferPacket();
+        assertEquals(3, sat.getQueuedPackets());
+        assertEquals("connected", sat.getLinkStatus());
+        int flushed = sat.burstSync();
+        assertEquals(3, flushed);
+        assertEquals(0, sat.getQueuedPackets());
+
+        SystemFaultReport fault = new SystemFaultReport(
+                "FLT-TST", "WS-101", "Now", "Instruments", "critical",
+                "INST-01", "Probe timeout", false, false, "Switch to backup");
+        assertTrue(fault.isCritical());
+        assertFalse(fault.isResolved());
+        assertTrue(fault.describe().contains("INST-01"));
+        fault.resolve();
+        assertTrue(fault.isResolved());
+
+        UserAccountConfig admin = new UserAccountConfig(
+                "u1", "system_administrator", "System Admin", "admin@wis.net", "Admin@123",
+                "Chief", "LEVEL-3", "All India", "SA", "system_admin");
+        assertTrue(admin.verifyPassword("Admin@123"));
+        assertFalse(admin.verifyPassword("wrong"));
+        assertTrue(admin.hasClearance("LEVEL-2"));
+        assertTrue(admin.hasClearance("LEVEL-3"));
+        assertFalse(admin.hasClearance("LEVEL-4"));
+
+        WeatherScenarioStrategy strategy = scenarioStrategyFactory.getStrategy("high_wind_gale");
+        assertNotNull(strategy.describe());
+        assertTrue(strategy.describe().toLowerCase().contains("gale"));
+
+        assertFalse(auditLogService.getLogs().isEmpty());
+    }
 }
+
+
+

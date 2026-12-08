@@ -147,36 +147,52 @@ export const StationMaintenanceView: React.FC = () => {
         </div>
 
         {/* Station Quick Switcher for Maintenance Operations */}
-        <div className="mt-4 pt-4 border-t border-slate-800/70 flex flex-wrap items-center gap-2">
-          <span className="text-xs text-slate-400 font-medium mr-1 flex items-center gap-1">
-            <Activity className="w-3.5 h-3.5 text-slate-400" /> Target Station:
+        <div className="mt-4 pt-4 border-t border-slate-800/70 flex flex-wrap items-center gap-3">
+          <span className="text-xs text-slate-400 font-medium flex items-center gap-1">
+            <Activity className="w-3.5 h-3.5 text-cyan-400" /> Target India Station:
           </span>
-          {stations.map((stn) => {
-            const hasCrit = stn.faults.some((f) => !f.resolved && f.severity === 'critical');
-            const hasWarn = stn.faults.some((f) => !f.resolved && f.severity === 'warning');
-            const isSelected = stn.id === selectedStation.id;
 
-            return (
-              <button
-                key={stn.id}
-                id={`select-station-${stn.id}`}
-                onClick={() => setSelectedStationId(stn.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-2 cursor-pointer border ${
-                  isSelected
-                    ? 'bg-slate-800 text-white border-cyan-500/60 ring-1 ring-cyan-500/30'
-                    : 'bg-slate-950/40 text-slate-400 border-slate-800 hover:bg-slate-800/60 hover:text-slate-200'
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    hasCrit ? 'bg-rose-500 animate-pulse' : hasWarn ? 'bg-amber-400' : 'bg-emerald-400'
+          <select
+            id="maintenance-station-selector"
+            value={selectedStation.id}
+            onChange={(e) => setSelectedStationId(e.target.value)}
+            className="py-1.5 px-3 bg-slate-950 text-xs rounded-lg border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500 min-w-[260px]"
+          >
+            {stations.map((stn) => {
+              const hasCrit = stn.faults.some((f) => !f.resolved && f.severity === 'critical');
+              const hasWarn = stn.faults.some((f) => !f.resolved && f.severity === 'warning');
+              const prefix = hasCrit ? '🔴 ' : hasWarn ? '🟡 ' : '🟢 ';
+              return (
+                <option key={stn.id} value={stn.id}>
+                  {prefix}{stn.id} — {stn.name} ({stn.state || stn.region})
+                </option>
+              );
+            })}
+          </select>
+
+          {/* Quick-jump buttons for stations with active alerts */}
+          {stations
+            .filter((stn) => stn.faults.some((f) => !f.resolved))
+            .map((stn) => {
+              const hasCrit = stn.faults.some((f) => !f.resolved && f.severity === 'critical');
+              const isSelected = stn.id === selectedStation.id;
+              return (
+                <button
+                  key={stn.id}
+                  id={`select-station-${stn.id}`}
+                  onClick={() => setSelectedStationId(stn.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer border ${
+                    isSelected
+                      ? 'bg-slate-800 text-white border-cyan-500/60 ring-1 ring-cyan-500/30'
+                      : 'bg-slate-950/60 text-slate-300 border-slate-800 hover:bg-slate-800/60'
                   }`}
-                ></span>
-                <span className="font-mono font-semibold">{stn.id}</span>
-                <span className="text-slate-400 hidden sm:inline">({stn.name})</span>
-              </button>
-            );
-          })}
+                >
+                  <span className={`w-2 h-2 rounded-full ${hasCrit ? 'bg-rose-500 animate-pulse' : 'bg-amber-400'}`}></span>
+                  <span className="font-mono font-semibold">{stn.id}</span>
+                  <span className="text-slate-400 hidden sm:inline">({stn.name})</span>
+                </button>
+              );
+            })}
         </div>
       </div>
 

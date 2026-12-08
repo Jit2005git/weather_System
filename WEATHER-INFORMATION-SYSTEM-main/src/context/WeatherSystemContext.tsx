@@ -8,7 +8,8 @@ import {
   SystemUser,
   UserRole,
   LocationSearchResult,
-  CreateStationPayload
+  CreateStationPayload,
+  SelectIndianStationPayload
 } from '../types/weather';
 import { INITIAL_WEATHER_STATIONS, getCardinalDirection } from '../data/mockStations';
 import { SYSTEM_USERS, INITIAL_AUDIT_LOGS, AuditLogEntry } from '../data/users';
@@ -25,9 +26,11 @@ interface WeatherSystemContextType {
   switchUserRole: (role: UserRole) => void;
   auditLogs: AuditLogEntry[];
   stations: WeatherStation[];
+  indianStates: string[];
   selectedStationId: string;
   selectedStation: WeatherStation;
   setSelectedStationId: (id: string) => void;
+  selectIndianLocation: (payload: SelectIndianStationPayload) => Promise<WeatherStation | null>;
   activeTab: ActiveSystemTab;
   setActiveTab: (tab: ActiveSystemTab) => void;
   isSimulating: boolean;
@@ -782,17 +785,45 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
   const searchWeatherLocations = useCallback(async (query: string): Promise<LocationSearchResult[]> => {
     if (!query || query.trim().length < 2) return [];
     if (isBackendConnected) {
-      const res = await weatherApi.searchLocations(query);
+      const res = await weatherApi.searchLocations(query, 'IN');
       if (res) return res;
     }
     try {
-      const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query.trim())}&count=8&language=en&format=json`);
+      const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query.trim())}&count=10&language=en&format=json&countryCode=IN`);
       const json = await res.json();
       return json.results || [];
     } catch {
       return [];
     }
   }, [isBackendConnected]);
+
+  const selectIndianLocation = useCallback(async (payload: SelectIndianStationPayload): Promise<WeatherStation | null> => {
+    setIsSyncingWeather(true);
+    try {
+      if (isBackendConnected) {
+        const station = await weatherApi.selectOrCreateIndianStation(payload);
+        if (station) {
+          updateStationInState(station);
+          setSelectedStationId(station.id);
+          refreshAuditLogs();
+          showNotification(`Selected Indian Station: ${station.name} (${station.state || 'India'}) — Live Open-Meteo telemetry loaded.`, 'success');
+          return station;
+        }
+      }
+      showNotification('Java backend must be running to commission new Indian stations dynamically.', 'warning');
+      return null;
+    } finally {
+      setIsSyncingWeather(false);
+    }
+  }, [isBackendConnected, updateStationInState, refreshAuditLogs, showNotification]);
+
+  const indianStates = React.useMemo(() => {
+    const set = new Set<string>();
+    stations.forEach((s) => {
+      if (s.state) set.add(s.state);
+    });
+    return Array.from(set).sort();
+  }, [stations]);
 
   const addLiveStation = useCallback(async (payload: CreateStationPayload): Promise<WeatherStation | null> => {
     if (isBackendConnected) {
@@ -1010,9 +1041,11 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         switchUserRole,
         auditLogs,
         stations,
+        indianStates,
         selectedStationId,
         selectedStation,
         setSelectedStationId,
+        selectIndianLocation,
         activeTab,
         setActiveTab,
         isSimulating,

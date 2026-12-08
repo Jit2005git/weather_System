@@ -24,6 +24,11 @@ public class AuditLogService implements IAuditLogService {
     }
 
     @Override
+    public List<AuditLogEntry> getLogs() {
+        return getAuditLogs("all");
+    }
+
+    @Override
     public List<AuditLogEntry> getAuditLogs(String userRoleFilter) {
         return auditLogRepository.findAll(userRoleFilter);
     }

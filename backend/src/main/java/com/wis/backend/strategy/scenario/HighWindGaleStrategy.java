@@ -19,6 +19,11 @@ public class HighWindGaleStrategy implements WeatherScenarioStrategy {
     }
 
     @Override
+    public String describe() {
+        return "Injects an 89.4 km/h gale and triggers autonomous wind-turbine feathering cutoff.";
+    }
+
+    @Override
     public void execute(WeatherStation station) {
         double galeWind = 89.4;
         WeatherReadingPoint reading = station.getLatestReading();

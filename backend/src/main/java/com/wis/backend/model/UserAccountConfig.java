@@ -14,6 +14,14 @@ public class UserAccountConfig extends SystemUser {
         this.passwordHash = passwordHash;
     }
 
+    /**
+     * ENCAPSULATION:
+     * Verifies a candidate credential against the encapsulated password hash.
+     */
+    public boolean verifyPassword(String rawPassword) {
+        return this.passwordHash != null && rawPassword != null && this.passwordHash.equals(rawPassword);
+    }
+
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
 }

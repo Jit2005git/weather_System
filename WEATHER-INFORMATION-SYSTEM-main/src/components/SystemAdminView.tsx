@@ -111,14 +111,14 @@ export const SystemAdminView: React.FC = () => {
         {/* Fleet-Wide Health Metrics */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-4 border-t border-slate-800/80 text-xs">
           <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
-            <div className="text-slate-400">Total Station Fleet</div>
-            <div className="text-xl font-bold font-mono text-white mt-0.5">348 Deployed</div>
-            <div className="text-[10px] text-emerald-400 mt-0.5">{stations.length} Active Pilot Nodes in Scope</div>
+            <div className="text-slate-400">All-India Station Fleet</div>
+            <div className="text-xl font-bold font-mono text-white mt-0.5">{stations.length} Active</div>
+            <div className="text-[10px] text-emerald-400 mt-0.5">Live Open-Meteo &amp; IMD Telemetry</div>
           </div>
 
           <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
             <div className="text-slate-400">Satellite Gateway</div>
-            <div className="text-xl font-bold font-mono text-cyan-400 mt-0.5">Metsat-4B</div>
+            <div className="text-xl font-bold font-mono text-cyan-400 mt-0.5">INSAT-3DR</div>
             <div className="text-[10px] text-slate-400 mt-0.5">Orbital pass locked (100% telemetry)</div>
           </div>
 

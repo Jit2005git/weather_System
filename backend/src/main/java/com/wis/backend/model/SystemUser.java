@@ -27,6 +27,37 @@ public class SystemUser {
         this.landingTab = landingTab;
     }
 
+    /**
+     * ENCAPSULATION:
+     * Evaluates whether this user's clearance meets or exceeds the required operational level
+     * (e.g. LEVEL-3 satisfies LEVEL-2 and LEVEL-1; EXECUTIVE satisfies all numeric tiers).
+     */
+    public boolean hasClearance(String requiredLevel) {
+        if (requiredLevel == null || requiredLevel.isBlank()) {
+            return true;
+        }
+        if (this.clearanceLevel == null || this.clearanceLevel.isBlank()) {
+            return false;
+        }
+        if (this.clearanceLevel.equalsIgnoreCase(requiredLevel)) {
+            return true;
+        }
+        if ("EXECUTIVE".equalsIgnoreCase(this.clearanceLevel) || "ADMIN".equalsIgnoreCase(this.clearanceLevel)) {
+            return true;
+        }
+        Integer currentTier = parseClearanceTier(this.clearanceLevel);
+        Integer requiredTier = parseClearanceTier(requiredLevel);
+        return currentTier != null && requiredTier != null && currentTier >= requiredTier;
+    }
+
+    private Integer parseClearanceTier(String level) {
+        String digits = level.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) {
+            return null;
+        }
+        return Integer.parseInt(digits);
+    }
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
 

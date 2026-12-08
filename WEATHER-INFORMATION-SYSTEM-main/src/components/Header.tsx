@@ -17,11 +17,13 @@ import {
   ExternalLink,
   Sun,
   Moon,
-  Server
+  Server,
+  MapPin
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
 import { SYSTEM_USERS } from '../data/users';
 import { ActiveSystemTab, UserRole } from '../types/weather';
+import { IndiaStationPickerModal } from './IndiaStationPickerModal';
 
 export const Header: React.FC = () => {
   const {
@@ -41,6 +43,7 @@ export const Header: React.FC = () => {
   } = useWeatherSystem();
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isStationPickerOpen, setIsStationPickerOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -90,23 +93,23 @@ export const Header: React.FC = () => {
         <div className="flex items-center gap-2.5">
           <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/20"></div>
           <span className="font-semibold text-white tracking-wider uppercase text-[11px]">
-            National Wilderness Weather Information System
+            All-India Weather Information System
           </span>
           <span className="hidden sm:inline text-slate-500">|</span>
           <span className="hidden sm:inline text-slate-400">
-            Meteorological Telemetry &amp; Satellite Network
+            IMD Telemetry &amp; INSAT Satellite Network
           </span>
         </div>
 
         <div className="flex items-center gap-4 text-[11px] font-mono">
           <div className="flex items-center gap-1.5 text-slate-300">
             <Satellite className={`w-3.5 h-3.5 text-cyan-400 ${satellitePassActive ? 'animate-spin' : ''}`} />
-            <span>Metsat-4B: <strong className="text-emerald-400">ONLINE</strong></span>
+            <span>INSAT-3DR: <strong className="text-emerald-400">ONLINE</strong></span>
           </div>
 
           <div className="hidden md:flex items-center gap-1.5 text-slate-300">
             <Radio className="w-3.5 h-3.5 text-slate-400" />
-            <span>Active Fleet: <strong className="text-white">348 Stations</strong></span>
+            <span>India Network: <strong className="text-white">{stations.length} Stations</strong></span>
           </div>
 
           <div className="hidden lg:flex items-center gap-1.5 text-slate-300">
@@ -187,12 +190,22 @@ export const Header: React.FC = () => {
             )}
           </button>
 
-          {/* Station Telemetry Breadcrumb */}
-          <div className="hidden lg:flex items-center gap-2 text-xs bg-slate-900/80 px-3 py-1.5 rounded-lg border border-slate-800">
-            <Activity className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-slate-400">Inspecting:</span>
-            <span className="font-mono font-bold text-white">{selectedStation.code}</span>
-          </div>
+          {/* Clickable India Station Selector Breadcrumb */}
+          <button
+            id="open-india-station-picker-btn"
+            type="button"
+            onClick={() => setIsStationPickerOpen(true)}
+            className="flex items-center gap-2 text-xs bg-slate-900 hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-cyan-500/40 cursor-pointer transition-colors"
+            title="Select any weather station in India"
+          >
+            <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="font-mono font-bold text-white truncate max-w-[140px]">
+              {selectedStation.name}
+            </span>
+            <span className="text-[10px] text-cyan-300 font-semibold hidden sm:inline">
+              Change
+            </span>
+          </button>
 
           {/* User Account & Quick-Switch Dropdown */}
           <div className="relative" ref={dropdownRef}>
@@ -292,6 +305,8 @@ export const Header: React.FC = () => {
           </div>
         </div>
       )}
+
+      <IndiaStationPickerModal isOpen={isStationPickerOpen} onClose={() => setIsStationPickerOpen(false)} />
     </header>
   );
 };
