@@ -43,4 +43,15 @@ public class UserRepository implements IUserRepository {
     public List<UserAccountConfig> findAll() {
         return new ArrayList<>(usersByEmail.values());
     }
+
+    @Override
+    public UserAccountConfig save(UserAccountConfig user) {
+        if (user != null && user.getEmail() != null) {
+            usersByEmail.put(user.getEmail().toLowerCase(), user);
+            if (user.getRole() != null) {
+                usersByRole.putIfAbsent(user.getRole().toLowerCase(), user);
+            }
+        }
+        return user;
+    }
 }

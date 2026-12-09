@@ -1,7 +1,9 @@
 package com.wis.backend.model;
 
 import com.wis.backend.data.MockStationDataLoader;
+import com.wis.backend.dto.DataArchiveEntryRequest;
 import com.wis.backend.dto.EditStationDataRequest;
+import com.wis.backend.dto.MaintenanceEntryRequest;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -244,6 +246,197 @@ public class WeatherStation {
 
         syncInstrumentReadingsFromLatest();
         recomputeOverallStatus();
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Applies Maintenance Engineer manual calibration, hardware setpoints, and fault log entries
+     * according to hardware maintenance engineering specifications.
+     */
+    public synchronized void applyMaintenanceEntry(MaintenanceEntryRequest req, String engineerLabel) {
+        if (req == null) {
+            throw new IllegalArgumentException("Maintenance entry payload is required.");
+        }
+
+        if (req.getInstrumentId() != null && !req.getInstrumentId().isBlank()) {
+            InstrumentConfig targetInst = this.instruments.stream()
+                    .filter(i -> i.getId().equalsIgnoreCase(req.getInstrumentId().trim()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Instrument not found on station: " + req.getInstrumentId()));
+
+            if (req.getInstrumentHealth() != null && !req.getInstrumentHealth().isBlank()) {
+                String h = req.getInstrumentHealth().trim().toLowerCase();
+                if (!List.of("operational", "degraded", "fault", "offline").contains(h)) {
+                    throw new IllegalArgumentException("Instrument health must be operational, degraded, fault, or offline.");
+                }
+                targetInst.setHealth(h);
+                if ("operational".equals(h)) {
+                    targetInst.setErrorCount(0);
+                }
+            }
+            if (req.getSampleRateHz() != null) {
+                if (req.getSampleRateHz() < 0.1 || req.getSampleRateHz() > 50.0) {
+                    throw new IllegalArgumentException("Sample rate must be within [0.1, 50.0] Hz.");
+                }
+                targetInst.setSampleRateHz(req.getSampleRateHz());
+            }
+            if (req.getMinRange() != null) {
+                targetInst.setMinRange(req.getMinRange());
+            }
+            if (req.getMaxRange() != null) {
+                if (targetInst.getMinRange() >= req.getMaxRange()) {
+                    throw new IllegalArgumentException("Instrument maxRange must exceed minRange.");
+                }
+                targetInst.setMaxRange(req.getMaxRange());
+            }
+            if (req.getLastCalibrated() != null && !req.getLastCalibrated().isBlank()) {
+                targetInst.setLastCalibrated(req.getLastCalibrated().trim());
+            }
+            if (req.getInstrumentNotes() != null && !req.getInstrumentNotes().isBlank()) {
+                targetInst.setNotes(req.getInstrumentNotes().trim());
+            }
+        }
+
+        if (this.power != null && req.getHighWindCutoffThresholdKmh() != null) {
+            double cutoff = req.getHighWindCutoffThresholdKmh();
+            if (cutoff < 30.0 || cutoff > 180.0) {
+                throw new IllegalArgumentException("High-wind turbine cutoff threshold must be within [30.0, 180.0] km/h.");
+            }
+            this.power.setHighWindCutoffThresholdKmh(cutoff);
+        }
+
+        if (this.satellite != null) {
+            if (req.getConstellation() != null && !req.getConstellation().isBlank()) {
+                this.satellite.setConstellation(req.getConstellation().trim());
+            }
+            if (req.getSignalStrengthDbm() != null) {
+                if (req.getSignalStrengthDbm() < -140.0 || req.getSignalStrengthDbm() > -30.0) {
+                    throw new IllegalArgumentException("Satellite signal strength must be within [-140, -30] dBm.");
+                }
+                this.satellite.setSignalStrengthDbm(req.getSignalStrengthDbm());
+            }
+            if (req.getSnrDb() != null) {
+                if (req.getSnrDb() < 0.0 || req.getSnrDb() > 40.0) {
+                    throw new IllegalArgumentException("Satellite SNR must be within [0.0, 40.0] dB.");
+                }
+                this.satellite.setSnrDb(req.getSnrDb());
+                this.satellite.setLinkStatus(req.getSnrDb() < 10.0 ? "degraded" : "connected");
+            }
+            if (req.getTransmissionBitrateKbps() != null) {
+                if (req.getTransmissionBitrateKbps() < 0.3 || req.getTransmissionBitrateKbps() > 1000.0) {
+                    throw new IllegalArgumentException("Transmission bitrate must be within [0.3, 1000.0] kbps.");
+                }
+                this.satellite.setTransmissionBitrateKbps(req.getTransmissionBitrateKbps());
+            }
+        }
+
+        if (req.getFaultMessage() != null && !req.getFaultMessage().isBlank()) {
+            String sub = (req.getFaultSubsystem() != null && !req.getFaultSubsystem().isBlank())
+                    ? req.getFaultSubsystem().trim()
+                    : "Instruments";
+            String sev = (req.getFaultSeverity() != null && !req.getFaultSeverity().isBlank())
+                    ? req.getFaultSeverity().trim().toLowerCase()
+                    : "warning";
+            if (!List.of("info", "warning", "critical").contains(sev)) {
+                throw new IllegalArgumentException("Fault severity must be info, warning, or critical.");
+            }
+            String code = (req.getFaultCode() != null && !req.getFaultCode().isBlank())
+                    ? req.getFaultCode().trim().toUpperCase()
+                    : "MNT-" + (System.currentTimeMillis() % 10000);
+            String remediation = (req.getRemediationAction() != null && !req.getRemediationAction().isBlank())
+                    ? req.getRemediationAction().trim()
+                    : "Inspect hardware calibration record by " + engineerLabel;
+
+            SystemFaultReport report = new SystemFaultReport(
+                    "MNT-" + (System.currentTimeMillis() % 100000),
+                    this.id,
+                    "Just now",
+                    sub,
+                    sev,
+                    code,
+                    req.getFaultMessage().trim(),
+                    false,
+                    false,
+                    remediation
+            );
+            this.faults.add(0, report);
+        }
+
+        recomputeOverallStatus();
+    }
+
+    /**
+     * ENCAPSULATION:
+     * Appends a quality-controlled archival observation record authored by a Data Manager.
+     */
+    public synchronized WeatherReadingPoint appendArchivalObservation(DataArchiveEntryRequest req, String dataManagerLabel) {
+        if (req == null) {
+            throw new IllegalArgumentException("Archive entry payload is required.");
+        }
+        WeatherReadingPoint base = this.latestReading != null
+                ? this.latestReading
+                : new WeatherReadingPoint(Instant.now().toString(), "00:00", 20.0, 18.5, 1013.0, 10.0, 180.0, "S", 250.0, 4.0, 0.0, 120, 0);
+
+        double airTemp = req.getAirTemperature() != null ? req.getAirTemperature() : base.getAirTemperature();
+        double gndTemp = req.getGroundTemperature() != null ? req.getGroundTemperature() : base.getGroundTemperature();
+        double pressure = req.getBarometricPressure() != null ? req.getBarometricPressure() : base.getBarometricPressure();
+        double wind = req.getWindSpeed() != null ? req.getWindSpeed() : base.getWindSpeed();
+        double dir = req.getWindDirection() != null ? ((req.getWindDirection() % 360.0) + 360.0) % 360.0 : base.getWindDirection();
+        double sun = req.getSunshineWattsM2() != null ? req.getSunshineWattsM2() : base.getSunshineWattsM2();
+        double sunHrs = req.getSunshineHoursAccumulated() != null ? req.getSunshineHoursAccumulated() : base.getSunshineHoursAccumulated();
+        double rain = req.getRainfall24hMm() != null ? req.getRainfall24hMm() : base.getRainfall24hMm();
+        int rawSamples = req.getRawSampleCount() != null ? req.getRawSampleCount() : base.getRawSampleCount();
+        int noiseFiltered = req.getFilteredNoiseCount() != null ? req.getFilteredNoiseCount() : base.getFilteredNoiseCount();
+
+        if (airTemp < -80.0 || airTemp > 70.0) throw new IllegalArgumentException("Archive airTemperature out of [-80, 70] C.");
+        if (gndTemp < -80.0 || gndTemp > 85.0) throw new IllegalArgumentException("Archive groundTemperature out of [-80, 85] C.");
+        if (pressure < 500.0 || pressure > 1100.0) throw new IllegalArgumentException("Archive barometricPressure out of [500, 1100] hPa.");
+        if (wind < 0.0 || wind > 250.0) throw new IllegalArgumentException("Archive windSpeed out of [0, 250] km/h.");
+        if (sun < 0.0 || sun > 1500.0) throw new IllegalArgumentException("Archive sunshineWattsM2 out of [0, 1500] W/m2.");
+        if (rain < 0.0 || rain > 1200.0) throw new IllegalArgumentException("Archive rainfall24hMm out of [0, 1200] mm.");
+        if (rawSamples < 1) throw new IllegalArgumentException("rawSampleCount must be >= 1.");
+        if (noiseFiltered < 0) throw new IllegalArgumentException("filteredNoiseCount must be >= 0.");
+
+        String qcTag = (req.getQcFlag() != null && !req.getQcFlag().isBlank()) ? req.getQcFlag().trim() : "QC-1";
+        String label = (req.getTimeLabel() != null && !req.getTimeLabel().isBlank())
+                ? req.getTimeLabel().trim() + " [" + qcTag + "]"
+                : "Manual [" + qcTag + "]";
+
+        WeatherReadingPoint archived = new WeatherReadingPoint(
+                Instant.now().toString(),
+                label,
+                Math.round(airTemp * 10.0) / 10.0,
+                Math.round(gndTemp * 10.0) / 10.0,
+                Math.round(pressure * 10.0) / 10.0,
+                Math.round(wind * 10.0) / 10.0,
+                Math.round(dir),
+                MockStationDataLoader.getCardinalDirection(dir),
+                Math.round(sun),
+                Math.round(sunHrs * 100.0) / 100.0,
+                Math.round(rain * 10.0) / 10.0,
+                rawSamples,
+                noiseFiltered
+        );
+
+        if (this.history24h == null) {
+            this.history24h = new ArrayList<>();
+        }
+        this.history24h.add(archived);
+        if (this.history24h.size() > 48) {
+            this.history24h.remove(0);
+        }
+
+        if (this.localProcessingStats != null) {
+            this.localProcessingStats.setSamplesProcessedToday(this.localProcessingStats.getSamplesProcessedToday() + rawSamples);
+            this.localProcessingStats.setOutliersFilteredToday(this.localProcessingStats.getOutliersFilteredToday() + noiseFiltered);
+        }
+
+        String note = (req.getArchiveNote() != null && !req.getArchiveNote().isBlank())
+                ? " - " + req.getArchiveNote().trim()
+                : "";
+        this.dataSource = "Archive Entry (" + qcTag + " by " + dataManagerLabel + note + ")";
+        this.lastWeatherSync = Instant.now().toString();
+        return archived;
     }
 
     /**

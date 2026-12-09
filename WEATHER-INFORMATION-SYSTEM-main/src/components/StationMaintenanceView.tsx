@@ -12,10 +12,14 @@ import {
   UploadCloud,
   Layers,
   Activity,
-  Zap
+  Zap,
+  Wrench,
+  Lock,
+  Save,
+  X
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
-import { InstrumentType } from '../types/weather';
+import { InstrumentHealth, InstrumentType } from '../types/weather';
 import { PowerFlowDiagram } from './PowerFlowDiagram';
 
 export const StationMaintenanceView: React.FC = () => {
@@ -27,10 +31,86 @@ export const StationMaintenanceView: React.FC = () => {
     deploySoftwareModule,
     triggerSatelliteSync,
     resolveFault,
+    submitMaintenanceEntry,
+    currentUser,
     satellitePassActive
   } = useWeatherSystem();
 
   const [deployingModuleId, setDeployingModuleId] = useState<string | null>(null);
+  const [isMaintFormOpen, setIsMaintFormOpen] = useState(false);
+  const [isSavingMaint, setIsSavingMaint] = useState(false);
+  const [maintError, setMaintError] = useState<string | null>(null);
+  const [maintForm, setMaintForm] = useState({
+    instrumentId: selectedStation.instruments[0]?.id || '',
+    instrumentHealth: (selectedStation.instruments[0]?.health || 'operational') as InstrumentHealth,
+    sampleRateHz: String(selectedStation.instruments[0]?.sampleRateHz || 4),
+    lastCalibrated: selectedStation.instruments[0]?.lastCalibrated || '2026-12-09',
+    instrumentNotes: selectedStation.instruments[0]?.notes || '',
+    highWindCutoffThresholdKmh: String(selectedStation.power.highWindCutoffThresholdKmh || 75),
+    signalStrengthDbm: String(selectedStation.satellite.signalStrengthDbm || -74),
+    snrDb: String(selectedStation.satellite.snrDb || 20),
+    transmissionBitrateKbps: String(selectedStation.satellite.transmissionBitrateKbps || 9.6),
+    faultSubsystem: 'Instruments' as 'Instruments' | 'Power System' | 'Satellite Comms' | 'Software Runtime',
+    faultSeverity: 'warning' as 'info' | 'warning' | 'critical',
+    faultCode: '',
+    faultMessage: '',
+    remediationAction: ''
+  });
+
+  const isMaintenanceEngineer = currentUser?.role === 'maintenance_engineer';
+
+  const openMaintForm = () => {
+    const inst = selectedStation.instruments[0];
+    setMaintForm({
+      instrumentId: inst?.id || '',
+      instrumentHealth: inst?.health || 'operational',
+      sampleRateHz: String(inst?.sampleRateHz ?? 4),
+      lastCalibrated: inst?.lastCalibrated || '2026-12-09',
+      instrumentNotes: inst?.notes || '',
+      highWindCutoffThresholdKmh: String(selectedStation.power.highWindCutoffThresholdKmh),
+      signalStrengthDbm: String(selectedStation.satellite.signalStrengthDbm),
+      snrDb: String(selectedStation.satellite.snrDb),
+      transmissionBitrateKbps: String(selectedStation.satellite.transmissionBitrateKbps),
+      faultSubsystem: 'Instruments',
+      faultSeverity: 'warning',
+      faultCode: '',
+      faultMessage: '',
+      remediationAction: ''
+    });
+    setMaintError(null);
+    setIsMaintFormOpen(true);
+  };
+
+  const handleSaveMaintenanceEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMaintError(null);
+    setIsSavingMaint(true);
+    try {
+      const res = await submitMaintenanceEntry(selectedStation.id, {
+        instrumentId: maintForm.instrumentId || undefined,
+        instrumentHealth: maintForm.instrumentHealth,
+        sampleRateHz: Number(maintForm.sampleRateHz),
+        lastCalibrated: maintForm.lastCalibrated,
+        instrumentNotes: maintForm.instrumentNotes,
+        highWindCutoffThresholdKmh: Number(maintForm.highWindCutoffThresholdKmh),
+        signalStrengthDbm: Number(maintForm.signalStrengthDbm),
+        snrDb: Number(maintForm.snrDb),
+        transmissionBitrateKbps: Number(maintForm.transmissionBitrateKbps),
+        faultSubsystem: maintForm.faultMessage.trim() ? maintForm.faultSubsystem : undefined,
+        faultSeverity: maintForm.faultMessage.trim() ? maintForm.faultSeverity : undefined,
+        faultCode: maintForm.faultMessage.trim() ? maintForm.faultCode : undefined,
+        faultMessage: maintForm.faultMessage.trim() || undefined,
+        remediationAction: maintForm.faultMessage.trim() ? maintForm.remediationAction : undefined
+      });
+      if (res.ok) {
+        setIsMaintFormOpen(false);
+      } else if (res.error) {
+        setMaintError(res.error);
+      }
+    } finally {
+      setIsSavingMaint(false);
+    }
+  };
 
   // Group instruments by type to pair primary and backup
   const instrumentPairs: Record<InstrumentType, typeof selectedStation.instruments> = {
@@ -143,8 +223,237 @@ export const StationMaintenanceView: React.FC = () => {
               <Radio className={`w-3.5 h-3.5 ${satellitePassActive ? 'animate-pulse' : ''}`} />
               {satellitePassActive ? 'Transmitting Burst...' : 'Initiate Satellite Health Audit'}
             </button>
+
+            {isMaintenanceEngineer ? (
+              <button
+                id="open-maint-manual-entry-btn"
+                type="button"
+                onClick={() => (isMaintFormOpen ? setIsMaintFormOpen(false) : openMaintForm())}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                {isMaintFormOpen ? 'Close Hardware Entry' : 'Manual Calibration & Fault Entry'}
+              </button>
+            ) : (
+              <span className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-amber-300 border border-amber-500/30 text-[11px] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                Maintenance Entry: Engineer Only
+              </span>
+            )}
           </div>
         </div>
+
+        {/* Maintenance Engineer Manual Data Entry Form */}
+        {isMaintFormOpen && isMaintenanceEngineer && (
+          <form
+            id="maintenance-manual-entry-form"
+            onSubmit={handleSaveMaintenanceEntry}
+            className="mt-4 p-4 rounded-xl bg-slate-950/90 border border-amber-500/40 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center gap-2 text-xs">
+                <Wrench className="w-4 h-4 text-amber-400" />
+                <span className="font-bold text-white">
+                  Maintenance Engineer Hardware Calibration, Setpoints &amp; Fault Entry ({selectedStation.id})
+                </span>
+              </div>
+              <button type="button" onClick={() => setIsMaintFormOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {maintError && (
+              <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                {maintError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Instrument to Calibrate</span>
+                <select
+                  value={maintForm.instrumentId}
+                  onChange={(e) => {
+                    const inst = selectedStation.instruments.find((i) => i.id === e.target.value);
+                    setMaintForm({
+                      ...maintForm,
+                      instrumentId: e.target.value,
+                      instrumentHealth: inst?.health || 'operational',
+                      sampleRateHz: String(inst?.sampleRateHz ?? 1),
+                      lastCalibrated: inst?.lastCalibrated || '2026-12-09',
+                      instrumentNotes: inst?.notes || ''
+                    });
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                >
+                  {selectedStation.instruments.map((i) => (
+                    <option key={i.id} value={i.id}>{i.id} · {i.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Hardware Health State</span>
+                <select
+                  value={maintForm.instrumentHealth}
+                  onChange={(e) => setMaintForm({ ...maintForm, instrumentHealth: e.target.value as InstrumentHealth })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                >
+                  <option value="operational">operational</option>
+                  <option value="degraded">degraded</option>
+                  <option value="fault">fault</option>
+                  <option value="offline">offline</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Sample Rate (0.1–50 Hz)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={maintForm.sampleRateHz}
+                  onChange={(e) => setMaintForm({ ...maintForm, sampleRateHz: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Calibration Date</span>
+                <input
+                  type="date"
+                  value={maintForm.lastCalibrated}
+                  onChange={(e) => setMaintForm({ ...maintForm, lastCalibrated: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Wind Cutoff Setpoint (30–180 km/h)</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={maintForm.highWindCutoffThresholdKmh}
+                  onChange={(e) => setMaintForm({ ...maintForm, highWindCutoffThresholdKmh: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Satellite Signal (-140 to -30 dBm)</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={maintForm.signalStrengthDbm}
+                  onChange={(e) => setMaintForm({ ...maintForm, signalStrengthDbm: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Satellite SNR (0–40 dB)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={maintForm.snrDb}
+                  onChange={(e) => setMaintForm({ ...maintForm, snrDb: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Bitrate (0.3–1000 kbps)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={maintForm.transmissionBitrateKbps}
+                  onChange={(e) => setMaintForm({ ...maintForm, transmissionBitrateKbps: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-800">
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-slate-400 block">Calibration Notes</span>
+                <input
+                  type="text"
+                  placeholder="Zero-point calibration verified on test bench"
+                  value={maintForm.instrumentNotes}
+                  onChange={(e) => setMaintForm({ ...maintForm, instrumentNotes: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Optional Fault Subsystem</span>
+                <select
+                  value={maintForm.faultSubsystem}
+                  onChange={(e) => setMaintForm({ ...maintForm, faultSubsystem: e.target.value as any })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                >
+                  <option value="Instruments">Instruments</option>
+                  <option value="Power System">Power System</option>
+                  <option value="Satellite Comms">Satellite Comms</option>
+                  <option value="Software Runtime">Software Runtime</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Fault Severity</span>
+                <select
+                  value={maintForm.faultSeverity}
+                  onChange={(e) => setMaintForm({ ...maintForm, faultSeverity: e.target.value as any })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                >
+                  <option value="info">info</option>
+                  <option value="warning">warning</option>
+                  <option value="critical">critical</option>
+                </select>
+              </label>
+
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-slate-400 block">Log Inspection Fault Message (Optional)</span>
+                <input
+                  type="text"
+                  placeholder="Leave blank if calibration only, or describe hardware issue"
+                  value={maintForm.faultMessage}
+                  onChange={(e) => setMaintForm({ ...maintForm, faultMessage: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-slate-400 block">Remediation Action (Optional)</span>
+                <input
+                  type="text"
+                  placeholder="Schedule thermistor swap during next heli-visit"
+                  value={maintForm.remediationAction}
+                  onChange={(e) => setMaintForm({ ...maintForm, remediationAction: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsMaintFormOpen(false)}
+                className="px-3 py-1.5 rounded-md bg-slate-800 text-slate-300 text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                id="save-maint-entry-btn"
+                type="submit"
+                disabled={isSavingMaint}
+                className="px-4 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {isSavingMaint ? 'Saving...' : 'Commit Maintenance Entry'}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Station Quick Switcher for Maintenance Operations */}
         <div className="mt-4 pt-4 border-t border-slate-800/70 flex flex-wrap items-center gap-3">
@@ -161,7 +470,7 @@ export const StationMaintenanceView: React.FC = () => {
             {stations.map((stn) => {
               const hasCrit = stn.faults.some((f) => !f.resolved && f.severity === 'critical');
               const hasWarn = stn.faults.some((f) => !f.resolved && f.severity === 'warning');
-              const prefix = hasCrit ? '🔴 ' : hasWarn ? '🟡 ' : '🟢 ';
+              const prefix = hasCrit ? '[CRITICAL] ' : hasWarn ? '[WARN] ' : '[OK] ';
               return (
                 <option key={stn.id} value={stn.id}>
                   {prefix}{stn.id} — {stn.name} ({stn.state || stn.region})

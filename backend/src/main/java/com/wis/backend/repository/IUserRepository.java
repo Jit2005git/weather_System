@@ -13,4 +13,5 @@ public interface IUserRepository {
     Optional<UserAccountConfig> findByEmail(String email);
     Optional<UserAccountConfig> findByRole(String role);
     List<UserAccountConfig> findAll();
+    UserAccountConfig save(UserAccountConfig user);
 }

@@ -17,7 +17,9 @@ import {
   Wrench,
   ArrowRight,
   Filter,
-  Mail
+  Mail,
+  PlusCircle,
+  Save
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
 import { SYSTEM_USERS } from '../data/users';
@@ -29,6 +31,7 @@ export const SystemAdminView: React.FC = () => {
     currentUser,
     switchUserRole,
     reassignStationOperator,
+    submitAdminManualEntry,
     setActiveTab,
     auditLogs,
     syncFleetState,
@@ -39,6 +42,74 @@ export const SystemAdminView: React.FC = () => {
   const operatorAccounts = SYSTEM_USERS.filter((u) => u.role === 'station_operator');
 
   const [auditFilter, setAuditFilter] = useState<string>('all');
+  const [adminEntryMode, setAdminEntryMode] = useState<'PROVISION_STATION' | 'UPDATE_USER_ACCESS' | 'LOG_AUDIT_DIRECTIVE'>('PROVISION_STATION');
+  const [isSavingAdmin, setIsSavingAdmin] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminForm, setAdminForm] = useState({
+    stationCode: '',
+    stationName: '',
+    state: 'West Bengal',
+    region: 'East India',
+    terrain: 'Indo-Gangetic Plain',
+    latitude: '22.77',
+    longitude: '88.37',
+    elevationM: '12',
+    assignedOperatorEmail: 'operator.east@gmail.com',
+    targetUserEmail: SYSTEM_USERS[0].email,
+    clearanceLevel: SYSTEM_USERS[0].clearanceLevel,
+    assignedJurisdiction: SYSTEM_USERS[0].assignedJurisdiction,
+    userTitle: SYSTEM_USERS[0].title,
+    auditAction: '',
+    auditSubsystem: 'Executive Fleet Compliance',
+    auditStatus: 'OVERRIDE' as 'SUCCESS' | 'WARN' | 'OVERRIDE'
+  });
+
+  const isSystemAdmin = currentUser?.role === 'system_administrator';
+
+  const handleSaveAdminEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminError(null);
+    setIsSavingAdmin(true);
+    try {
+      const payload =
+        adminEntryMode === 'PROVISION_STATION'
+          ? {
+              entryType: adminEntryMode,
+              stationCode: adminForm.stationCode || undefined,
+              stationName: adminForm.stationName,
+              state: adminForm.state,
+              region: adminForm.region,
+              terrain: adminForm.terrain,
+              latitude: Number(adminForm.latitude),
+              longitude: Number(adminForm.longitude),
+              elevationM: Number(adminForm.elevationM),
+              assignedOperatorEmail: adminForm.assignedOperatorEmail
+            }
+          : adminEntryMode === 'UPDATE_USER_ACCESS'
+          ? {
+              entryType: adminEntryMode,
+              targetUserEmail: adminForm.targetUserEmail,
+              clearanceLevel: adminForm.clearanceLevel,
+              assignedJurisdiction: adminForm.assignedJurisdiction,
+              userTitle: adminForm.userTitle
+            }
+          : {
+              entryType: adminEntryMode,
+              auditAction: adminForm.auditAction,
+              auditSubsystem: adminForm.auditSubsystem,
+              auditStatus: adminForm.auditStatus
+            };
+
+      const res = await submitAdminManualEntry(payload);
+      if (res.ok) {
+        setAdminForm((prev) => ({ ...prev, stationCode: '', stationName: '', auditAction: '' }));
+      } else if (res.error) {
+        setAdminError(res.error);
+      }
+    } finally {
+      setIsSavingAdmin(false);
+    }
+  };
 
   // Compute fleet-wide operational health
   const totalStations = 348;
@@ -74,20 +145,20 @@ export const SystemAdminView: React.FC = () => {
                 <h2 className="text-base font-bold text-white tracking-wide">
                   System Administration &amp; Unified Fleet Control Center
                 </h2>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono font-bold border border-emerald-500/30">
-                  EXECUTIVE ROOT CLEARANCE
+                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-semibold border border-emerald-500/30">
+                  ADMIN CLEARANCE
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Authenticated Role: <strong className="text-white">{currentUser?.roleLabel}</strong> ({currentUser?.email}). Full authority over all 348 remote wilderness stations, role access credentials, and security audit logs.
+                Signed in as <strong className="text-white">{currentUser?.roleLabel}</strong> ({currentUser?.email}). Manage fleet stations, operator work assignments, user access tiers, and audit records.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-start lg:self-auto">
             <div className="text-right text-xs font-mono pr-2 border-r border-slate-800 hidden sm:block">
-              <div className="text-slate-400">Terminal Node</div>
-              <div className="text-white font-bold">HQ-METEOR-ROOT-01</div>
+              <div className="text-slate-400">Console Node</div>
+              <div className="text-white font-bold">IMD-HQ-01</div>
             </div>
 
             <button
@@ -132,9 +203,9 @@ export const SystemAdminView: React.FC = () => {
           </div>
 
           <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800">
-            <div className="text-slate-400">Zero-Trust Audit Integrity</div>
-            <div className="text-xl font-bold font-mono text-emerald-400 mt-0.5">100% Compliant</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">FIPS 140-3 Cryptographic Session</div>
+            <div className="text-slate-400">Audit Trail Status</div>
+            <div className="text-xl font-bold font-mono text-emerald-400 mt-0.5">Active</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{auditLogs.length} recorded session events</div>
           </div>
         </div>
       </div>
@@ -234,13 +305,13 @@ export const SystemAdminView: React.FC = () => {
         </div>
       </div>
 
-      {/* Direct Administrative Workspace Navigation Shortlinks */}
+      {/* Workspace Shortlinks */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg space-y-3">
         <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-          Direct Subsystem Quick-Launch (Executive Bypass)
+          Subsystem Workspaces
         </h3>
         <p className="text-xs text-slate-400">
-          As System Administrator, jump straight into any subsystem work page with root override privileges.
+          Inspect maintenance, station telemetry, or data archival views directly.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
@@ -286,6 +357,264 @@ export const SystemAdminView: React.FC = () => {
             </p>
           </button>
         </div>
+      </div>
+
+      {/* Station Operator Ownership Matrix */}
+      <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <PlusCircle className="w-5 h-5 text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-bold text-white tracking-wide">
+                System Administrator Manual Governance Entry
+              </h3>
+              <p className="text-xs text-slate-400">
+                Manually provision new India weather stations with initial operator assignment, update RBAC user clearance, or commit executive audit directives.
+              </p>
+            </div>
+          </div>
+          {!isSystemAdmin && (
+            <span className="px-2.5 py-1 rounded bg-slate-950 text-amber-300 border border-amber-500/30 text-[11px] flex items-center gap-1">
+              <Lock className="w-3 h-3" /> Restricted to System Administrator
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 text-xs">
+          {(
+            [
+              { id: 'PROVISION_STATION', label: '1. Commission New Station' },
+              { id: 'UPDATE_USER_ACCESS', label: '2. Update RBAC Clearance / Jurisdiction' },
+              { id: 'LOG_AUDIT_DIRECTIVE', label: '3. Log Executive Security Directive' }
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setAdminEntryMode(tab.id)}
+              className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                adminEntryMode === tab.id
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {adminError && (
+          <div className="p-2.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+            {adminError}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveAdminEntry} className="space-y-3 text-xs">
+          {adminEntryMode === 'PROVISION_STATION' && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Station Name</span>
+                <input
+                  type="text"
+                  placeholder="Barrackpore AWS"
+                  value={adminForm.stationName}
+                  onChange={(e) => setAdminForm({ ...adminForm, stationName: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  required
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Station Code (Optional)</span>
+                <input
+                  type="text"
+                  placeholder="IMD-BPK-131"
+                  value={adminForm.stationCode}
+                  onChange={(e) => setAdminForm({ ...adminForm, stationCode: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white font-mono"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">State / UT</span>
+                <input
+                  type="text"
+                  value={adminForm.state}
+                  onChange={(e) => setAdminForm({ ...adminForm, state: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Assigned Operator</span>
+                <select
+                  value={adminForm.assignedOperatorEmail}
+                  onChange={(e) => setAdminForm({ ...adminForm, assignedOperatorEmail: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                >
+                  {operatorAccounts.map((op) => (
+                    <option key={op.id} value={op.email}>{op.email}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Latitude (-90..90)</span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={adminForm.latitude}
+                  onChange={(e) => setAdminForm({ ...adminForm, latitude: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white font-mono"
+                  required
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Longitude (-180..180)</span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={adminForm.longitude}
+                  onChange={(e) => setAdminForm({ ...adminForm, longitude: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white font-mono"
+                  required
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Elevation (m)</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={adminForm.elevationM}
+                  onChange={(e) => setAdminForm({ ...adminForm, elevationM: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white font-mono"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Terrain Classification</span>
+                <input
+                  type="text"
+                  value={adminForm.terrain}
+                  onChange={(e) => setAdminForm({ ...adminForm, terrain: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+            </div>
+          )}
+
+          {adminEntryMode === 'UPDATE_USER_ACCESS' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Target User Account</span>
+                <select
+                  value={adminForm.targetUserEmail}
+                  onChange={(e) => {
+                    const u = SYSTEM_USERS.find((x) => x.email === e.target.value);
+                    setAdminForm({
+                      ...adminForm,
+                      targetUserEmail: e.target.value,
+                      clearanceLevel: u?.clearanceLevel || '',
+                      assignedJurisdiction: u?.assignedJurisdiction || '',
+                      userTitle: u?.title || ''
+                    });
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                >
+                  {SYSTEM_USERS.map((u) => (
+                    <option key={u.id} value={u.email}>{u.roleLabel} ({u.email})</option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Clearance Level</span>
+                <input
+                  type="text"
+                  value={adminForm.clearanceLevel}
+                  onChange={(e) => setAdminForm({ ...adminForm, clearanceLevel: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white font-mono"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Assigned Jurisdiction</span>
+                <input
+                  type="text"
+                  value={adminForm.assignedJurisdiction}
+                  onChange={(e) => setAdminForm({ ...adminForm, assignedJurisdiction: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Operational Title</span>
+                <input
+                  type="text"
+                  value={adminForm.userTitle}
+                  onChange={(e) => setAdminForm({ ...adminForm, userTitle: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+            </div>
+          )}
+
+          {adminEntryMode === 'LOG_AUDIT_DIRECTIVE' && (
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-slate-400 block">Executive Audit Action Description</span>
+                <input
+                  type="text"
+                  placeholder="Issued monsoon cyclone readiness directive across coastal AWS fleet"
+                  value={adminForm.auditAction}
+                  onChange={(e) => setAdminForm({ ...adminForm, auditAction: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  required
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Target Subsystem</span>
+                <input
+                  type="text"
+                  value={adminForm.auditSubsystem}
+                  onChange={(e) => setAdminForm({ ...adminForm, auditSubsystem: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 block">Audit Status</span>
+                <select
+                  value={adminForm.auditStatus}
+                  onChange={(e) => setAdminForm({ ...adminForm, auditStatus: e.target.value as any })}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  disabled={!isSystemAdmin}
+                >
+                  <option value="SUCCESS">SUCCESS</option>
+                  <option value="WARN">WARN</option>
+                  <option value="OVERRIDE">OVERRIDE</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              id="save-admin-manual-entry-btn"
+              type="submit"
+              disabled={!isSystemAdmin || isSavingAdmin}
+              className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {isSavingAdmin ? 'Committing...' : 'Commit Administrative Entry'}
+            </button>
+          </div>
+        </form>
       </div>
 
       {/* Station Operator Ownership Matrix */}

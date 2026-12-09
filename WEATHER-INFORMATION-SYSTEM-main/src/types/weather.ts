@@ -202,3 +202,59 @@ export interface EditStationDataPayload {
   rainfall24hMm?: number;
   calibrationNote?: string;
 }
+
+export interface MaintenanceEntryPayload {
+  instrumentId?: string;
+  instrumentHealth?: InstrumentHealth;
+  sampleRateHz?: number;
+  minRange?: number;
+  maxRange?: number;
+  lastCalibrated?: string;
+  instrumentNotes?: string;
+  highWindCutoffThresholdKmh?: number;
+  constellation?: string;
+  signalStrengthDbm?: number;
+  snrDb?: number;
+  transmissionBitrateKbps?: number;
+  faultSubsystem?: 'Instruments' | 'Power System' | 'Satellite Comms' | 'Software Runtime';
+  faultSeverity?: 'info' | 'warning' | 'critical';
+  faultCode?: string;
+  faultMessage?: string;
+  remediationAction?: string;
+}
+
+export interface DataArchiveEntryPayload {
+  timeLabel?: string;
+  airTemperature?: number;
+  groundTemperature?: number;
+  barometricPressure?: number;
+  windSpeed?: number;
+  windDirection?: number;
+  sunshineWattsM2?: number;
+  sunshineHoursAccumulated?: number;
+  rainfall24hMm?: number;
+  rawSampleCount?: number;
+  filteredNoiseCount?: number;
+  qcFlag?: string;
+  archiveNote?: string;
+}
+
+export interface AdminManualEntryPayload {
+  entryType: 'PROVISION_STATION' | 'UPDATE_USER_ACCESS' | 'LOG_AUDIT_DIRECTIVE';
+  stationCode?: string;
+  stationName?: string;
+  state?: string;
+  region?: string;
+  terrain?: string;
+  latitude?: number;
+  longitude?: number;
+  elevationM?: number;
+  assignedOperatorEmail?: string;
+  targetUserEmail?: string;
+  clearanceLevel?: string;
+  assignedJurisdiction?: string;
+  userTitle?: string;
+  auditAction?: string;
+  auditSubsystem?: string;
+  auditStatus?: 'SUCCESS' | 'WARN' | 'OVERRIDE';
+}

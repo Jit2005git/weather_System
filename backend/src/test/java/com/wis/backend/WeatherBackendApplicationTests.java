@@ -1,8 +1,11 @@
 package com.wis.backend;
 
+import com.wis.backend.dto.AdminManualEntryRequest;
+import com.wis.backend.dto.DataArchiveEntryRequest;
 import com.wis.backend.dto.EditStationDataRequest;
 import com.wis.backend.dto.LoginRequest;
 import com.wis.backend.dto.LoginResponse;
+import com.wis.backend.dto.MaintenanceEntryRequest;
 import com.wis.backend.model.InstrumentConfig;
 import com.wis.backend.model.SatelliteCommunicationState;
 import com.wis.backend.model.SystemFaultReport;
@@ -328,6 +331,78 @@ class WeatherBackendApplicationTests {
 
         // Restore WS-101 back to North/West operator
         weatherStationService.reassignStationOperator("WS-101", "weather.operator@gmail.com", admin);
+    }
+
+    @Test
+    void testAllFourRolesManualEntrySpecsAndAuthorization() {
+        SystemUser operator = authService.resolveActor(null, "weather.operator@gmail.com");
+        SystemUser maintEng = authService.resolveActor(null, "maintenance.engineer@gmail.com");
+        SystemUser dataMgr = authService.resolveActor(null, "data.manager@gmail.com");
+        SystemUser sysAdmin = authService.resolveActor(null, "system.admin@gmail.com");
+
+        // Role 2: Maintenance Engineer manual calibration, setpoints & fault log
+        MaintenanceEntryRequest maintReq = new MaintenanceEntryRequest();
+        maintReq.setInstrumentId("WS-101-WND-01A");
+        maintReq.setInstrumentHealth("operational");
+        maintReq.setSampleRateHz(8.0);
+        maintReq.setHighWindCutoffThresholdKmh(85.0);
+        maintReq.setSnrDb(22.5);
+        maintReq.setFaultSubsystem("Instruments");
+        maintReq.setFaultSeverity("info");
+        maintReq.setFaultCode("CAL-OK");
+        maintReq.setFaultMessage("Annual acoustic bench verification completed.");
+
+        // Non-maintenance roles rejected
+        assertThrows(SecurityException.class,
+                () -> weatherStationService.submitMaintenanceEntry("WS-101", maintReq, operator));
+        assertThrows(SecurityException.class,
+                () -> weatherStationService.submitMaintenanceEntry("WS-101", maintReq, dataMgr));
+
+        WeatherStation afterMaint = weatherStationService.submitMaintenanceEntry("WS-101", maintReq, maintEng);
+        assertEquals(85.0, afterMaint.getPower().getHighWindCutoffThresholdKmh());
+        assertEquals(22.5, afterMaint.getSatellite().getSnrDb());
+        assertEquals("CAL-OK", afterMaint.getFaults().get(0).getCode());
+
+        // Range validation enforced
+        MaintenanceEntryRequest badMaint = new MaintenanceEntryRequest();
+        badMaint.setHighWindCutoffThresholdKmh(500.0);
+        assertThrows(IllegalArgumentException.class,
+                () -> weatherStationService.submitMaintenanceEntry("WS-101", badMaint, maintEng));
+
+        // Role 3: Data Manager manual archival observation entry & QC flag
+        DataArchiveEntryRequest archReq = new DataArchiveEntryRequest();
+        archReq.setTimeLabel("19:00 IST");
+        archReq.setQcFlag("QC-1");
+        archReq.setAirTemperature(24.3);
+        archReq.setBarometricPressure(1008.2);
+        archReq.setWindSpeed(15.5);
+        archReq.setRawSampleCount(240);
+        archReq.setFilteredNoiseCount(3);
+        archReq.setArchiveNote("Reviewed archive epoch");
+
+        assertThrows(SecurityException.class,
+                () -> weatherStationService.submitArchiveEntry("WS-101", archReq, maintEng));
+        int beforeCount = afterMaint.getHistory24h().size();
+        WeatherStation afterArch = weatherStationService.submitArchiveEntry("WS-101", archReq, dataMgr);
+        assertTrue(afterArch.getHistory24h().size() >= beforeCount);
+        assertTrue(afterArch.getDataSource().contains("QC-1"));
+
+        // Role 4: System Administrator manual governance entry
+        AdminManualEntryRequest adminDirective = new AdminManualEntryRequest();
+        adminDirective.setEntryType("LOG_AUDIT_DIRECTIVE");
+        adminDirective.setAuditAction("Mandated monsoon preparedness audit across coastal AWS fleet");
+        adminDirective.setAuditSubsystem("Executive Compliance");
+        adminDirective.setAuditStatus("OVERRIDE");
+
+        assertThrows(SecurityException.class,
+                () -> weatherStationService.submitAdminManualEntry(adminDirective, dataMgr));
+        assertNotNull(weatherStationService.submitAdminManualEntry(adminDirective, sysAdmin).get("auditEntry"));
+
+        AdminManualEntryRequest accessUpdate = new AdminManualEntryRequest();
+        accessUpdate.setEntryType("UPDATE_USER_ACCESS");
+        accessUpdate.setTargetUserEmail("operator.east@gmail.com");
+        accessUpdate.setAssignedJurisdiction("East, NE, South & Andaman Islands");
+        assertNotNull(weatherStationService.submitAdminManualEntry(accessUpdate, sysAdmin).get("user"));
     }
 }
 

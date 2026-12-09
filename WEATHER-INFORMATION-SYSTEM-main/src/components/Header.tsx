@@ -65,75 +65,78 @@ export const Header: React.FC = () => {
   const tabs: { id: ActiveSystemTab; label: string; icon: React.FC<{ className?: string }>; badge?: string }[] = [
     {
       id: 'station_maintenance',
-      label: 'Station Maintenance System',
+      label: 'Station Maintenance',
       icon: Satellite,
-      badge: totalActiveFaults > 0 ? `${totalActiveFaults} Faults` : undefined
+      badge: totalActiveFaults > 0 ? `${totalActiveFaults}` : undefined
     },
     {
       id: 'weather_station_edge',
-      label: 'Weather Station System',
+      label: 'Weather Station',
       icon: Radio
     },
     {
       id: 'data_management_archive',
-      label: 'Data Management & Archiving System',
+      label: 'Data Archive',
       icon: Database
     },
     {
       id: 'system_admin',
-      label: 'Fleet Administration',
+      label: 'Administration',
       icon: Shield
     }
   ];
 
   return (
-    <header className="border-b border-slate-800 bg-slate-950 sticky top-0 z-50">
-      {/* Top Governmental Authority Bar */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-900 text-xs">
+    <header className="border-b border-slate-800 bg-slate-900 sticky top-0 z-50">
+      {/* Top Status & Station Network Bar */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 text-xs">
         <div className="flex items-center gap-2.5">
-          <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/20"></div>
-          <span className="font-semibold text-white tracking-wider uppercase text-[11px]">
-            All-India Weather Information System
+          <span className="font-bold text-white tracking-tight text-sm">
+            WIS
           </span>
-          <span className="hidden sm:inline text-slate-500">|</span>
+          <span className="text-slate-500">/</span>
+          <span className="font-medium text-slate-200 text-xs">
+            India Weather Information System
+          </span>
+          <span className="hidden sm:inline text-slate-500">&middot;</span>
           <span className="hidden sm:inline text-slate-400">
-            IMD Telemetry &amp; INSAT Satellite Network
+            IMD &amp; INSAT Telemetry
           </span>
         </div>
 
         <div className="flex items-center gap-4 text-[11px] font-mono">
           <div className="flex items-center gap-1.5 text-slate-300">
-            <Satellite className={`w-3.5 h-3.5 text-cyan-400 ${satellitePassActive ? 'animate-spin' : ''}`} />
-            <span>INSAT-3DR: <strong className="text-emerald-400">ONLINE</strong></span>
+            <Satellite className="w-3.5 h-3.5 text-cyan-400" />
+            <span>INSAT-3DR: <strong className="text-emerald-400">Online</strong></span>
           </div>
 
           <div className="hidden md:flex items-center gap-1.5 text-slate-300">
             <Radio className="w-3.5 h-3.5 text-slate-400" />
-            <span>India Network: <strong className="text-white">{stations.length} Stations</strong></span>
+            <span>Stations: <strong className="text-white">{stations.length}</strong></span>
           </div>
 
           <div className="hidden lg:flex items-center gap-1.5 text-slate-300">
-            <Server className={`w-3.5 h-3.5 ${isBackendConnected ? 'text-emerald-400' : 'text-slate-400'}`} />
-            <span>Backend: <strong className={isBackendConnected ? 'text-emerald-400' : 'text-amber-400'}>{isBackendConnected ? 'Java Spring Boot (:8080)' : 'Edge Simulator'}</strong></span>
+            <Server className={`w-3.5 h-3.5 ${isBackendConnected ? 'text-emerald-400' : 'text-cyan-400'}`} />
+            <span>{isBackendConnected ? 'Java API (:8080)' : 'Cloud + Open-Meteo'}</span>
           </div>
 
           <div className="flex items-center gap-1.5">
             {totalActiveFaults > 0 ? (
               <span className="flex items-center gap-1 text-rose-400 font-semibold">
-                <AlertTriangle className="w-3.5 h-3.5" /> {totalActiveFaults} Active Alerts
+                <AlertTriangle className="w-3.5 h-3.5" /> {totalActiveFaults} Alerts
               </span>
             ) : (
               <span className="flex items-center gap-1 text-emerald-400">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Fleet Nominal
+                <CheckCircle2 className="w-3.5 h-3.5" /> Nominal
               </span>
             )}
           </div>
         </div>
       </div>
 
-      {/* Main Subsystem Navigation Bar & Personnel Dropdown */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <nav className="flex flex-wrap items-center gap-1 sm:gap-2">
+      {/* Main Navigation Tabs & Account Controls */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center justify-between gap-2">
+        <nav className="flex flex-wrap items-center gap-1">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -143,22 +146,16 @@ export const Header: React.FC = () => {
                 key={tab.id}
                 id={`nav-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+                className={`px-3 py-3 text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer border-b-2 ${
                   isActive
-                    ? 'bg-cyan-600 text-white shadow-sm ring-1 ring-cyan-400'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                    ? 'border-cyan-500 text-cyan-400'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
                 {tab.badge && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold uppercase ${
-                      isActive
-                        ? 'bg-rose-900 text-rose-200'
-                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                    }`}
-                  >
+                  <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
                     {tab.badge}
                   </span>
                 )}
@@ -180,12 +177,12 @@ export const Header: React.FC = () => {
             {theme === 'dark' ? (
               <>
                 <Sun className="w-4 h-4 text-amber-400" />
-                <span className="hidden sm:inline text-slate-300 text-[11px]">Bright Mode</span>
+                <span className="hidden sm:inline text-slate-300 text-[11px]">Light</span>
               </>
             ) : (
               <>
-                <Moon className="w-4 h-4 text-indigo-400" />
-                <span className="hidden sm:inline text-slate-700 text-[11px]">Dark Mode</span>
+                <Moon className="w-4 h-4 text-slate-600" />
+                <span className="hidden sm:inline text-slate-700 text-[11px]">Dark</span>
               </>
             )}
           </button>

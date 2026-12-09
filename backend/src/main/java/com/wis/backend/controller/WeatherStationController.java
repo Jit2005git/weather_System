@@ -2,8 +2,10 @@ package com.wis.backend.controller;
 
 import com.wis.backend.dto.ApiResponse;
 import com.wis.backend.dto.CreateStationRequest;
+import com.wis.backend.dto.DataArchiveEntryRequest;
 import com.wis.backend.dto.DeployModuleRequest;
 import com.wis.backend.dto.EditStationDataRequest;
+import com.wis.backend.dto.MaintenanceEntryRequest;
 import com.wis.backend.dto.ScenarioRequest;
 import com.wis.backend.dto.SwitchInstrumentRequest;
 import com.wis.backend.model.SystemUser;
@@ -81,6 +83,30 @@ public class WeatherStationController {
         SystemUser actor = authService.resolveActor(authHeader, userEmail);
         WeatherStation updated = weatherStationService.reassignStationOperator(id, payload.get("operatorEmail"), actor);
         return ResponseEntity.ok(ApiResponse.success("Reassigned " + updated.getName() + " to " + updated.getAssignedOperatorEmail(), updated));
+    }
+
+    @PostMapping("/{id}/maintenance/entry")
+    @Operation(summary = "Manual hardware & calibration entry (Maintenance Engineer only)", description = "Permits a Maintenance Engineer to log instrument calibration specs, power/satellite setpoints, or fault inspection reports")
+    public ResponseEntity<ApiResponse<WeatherStation>> submitMaintenanceEntry(
+            @PathVariable String id,
+            @RequestBody MaintenanceEntryRequest request,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        SystemUser actor = authService.resolveActor(authHeader, userEmail);
+        WeatherStation updated = weatherStationService.submitMaintenanceEntry(id, request, actor);
+        return ResponseEntity.ok(ApiResponse.success("Hardware maintenance specification recorded for " + updated.getName(), updated));
+    }
+
+    @PostMapping("/{id}/archive/entry")
+    @Operation(summary = "Manual archival observation entry (Data Manager only)", description = "Permits a Data Manager to ingest a QC-verified historical observation point into the central station archive")
+    public ResponseEntity<ApiResponse<WeatherStation>> submitArchiveEntry(
+            @PathVariable String id,
+            @RequestBody DataArchiveEntryRequest request,
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail) {
+        SystemUser actor = authService.resolveActor(authHeader, userEmail);
+        WeatherStation updated = weatherStationService.submitArchiveEntry(id, request, actor);
+        return ResponseEntity.ok(ApiResponse.success("Archival observation record appended for " + updated.getName(), updated));
     }
 
     @PostMapping("/{id}/weather/sync")

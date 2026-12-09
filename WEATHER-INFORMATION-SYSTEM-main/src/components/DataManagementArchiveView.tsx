@@ -16,7 +16,10 @@ import {
   BarChart3,
   Globe,
   RefreshCw,
-  PlusCircle
+  PlusCircle,
+  Lock,
+  Save,
+  X
 } from 'lucide-react';
 import { useWeatherSystem } from '../context/WeatherSystemContext';
 import { LocationSearchResult } from '../types/weather';
@@ -33,7 +36,9 @@ export const DataManagementArchiveView: React.FC = () => {
     syncLiveWeather,
     isSyncingWeather,
     searchWeatherLocations,
-    selectIndianLocation
+    selectIndianLocation,
+    submitArchiveEntry,
+    currentUser
   } = useWeatherSystem();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -43,6 +48,73 @@ export const DataManagementArchiveView: React.FC = () => {
   const [locationQuery, setLocationQuery] = useState('');
   const [locationResults, setLocationResults] = useState<LocationSearchResult[]>([]);
   const [isSearchingLocations, setIsSearchingLocations] = useState(false);
+  const [isArchiveFormOpen, setIsArchiveFormOpen] = useState(false);
+  const [isSavingArchive, setIsSavingArchive] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveForm, setArchiveForm] = useState({
+    timeLabel: '18:00 IST',
+    qcFlag: 'QC-1',
+    airTemperature: String(selectedStation.latestReading.airTemperature),
+    groundTemperature: String(selectedStation.latestReading.groundTemperature),
+    barometricPressure: String(selectedStation.latestReading.barometricPressure),
+    windSpeed: String(selectedStation.latestReading.windSpeed),
+    windDirection: String(selectedStation.latestReading.windDirection),
+    sunshineWattsM2: String(selectedStation.latestReading.sunshineWattsM2),
+    rainfall24hMm: String(selectedStation.latestReading.rainfall24hMm),
+    rawSampleCount: '120',
+    filteredNoiseCount: '1',
+    archiveNote: ''
+  });
+
+  const isDataManager = currentUser?.role === 'data_manager';
+
+  const openArchiveForm = () => {
+    setArchiveForm({
+      timeLabel: new Date().toTimeString().slice(0, 5),
+      qcFlag: 'QC-1',
+      airTemperature: String(selectedStation.latestReading.airTemperature),
+      groundTemperature: String(selectedStation.latestReading.groundTemperature),
+      barometricPressure: String(selectedStation.latestReading.barometricPressure),
+      windSpeed: String(selectedStation.latestReading.windSpeed),
+      windDirection: String(selectedStation.latestReading.windDirection),
+      sunshineWattsM2: String(selectedStation.latestReading.sunshineWattsM2),
+      rainfall24hMm: String(selectedStation.latestReading.rainfall24hMm),
+      rawSampleCount: String(selectedStation.latestReading.rawSampleCount || 120),
+      filteredNoiseCount: String(selectedStation.latestReading.filteredNoiseCount || 0),
+      archiveNote: ''
+    });
+    setArchiveError(null);
+    setIsArchiveFormOpen(true);
+  };
+
+  const handleSaveArchiveEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setArchiveError(null);
+    setIsSavingArchive(true);
+    try {
+      const res = await submitArchiveEntry(selectedStation.id, {
+        timeLabel: archiveForm.timeLabel,
+        qcFlag: archiveForm.qcFlag,
+        airTemperature: Number(archiveForm.airTemperature),
+        groundTemperature: Number(archiveForm.groundTemperature),
+        barometricPressure: Number(archiveForm.barometricPressure),
+        windSpeed: Number(archiveForm.windSpeed),
+        windDirection: Number(archiveForm.windDirection),
+        sunshineWattsM2: Number(archiveForm.sunshineWattsM2),
+        rainfall24hMm: Number(archiveForm.rainfall24hMm),
+        rawSampleCount: Number(archiveForm.rawSampleCount),
+        filteredNoiseCount: Number(archiveForm.filteredNoiseCount),
+        archiveNote: archiveForm.archiveNote
+      });
+      if (res.ok) {
+        setIsArchiveFormOpen(false);
+      } else if (res.error) {
+        setArchiveError(res.error);
+      }
+    } finally {
+      setIsSavingArchive(false);
+    }
+  };
 
   const handleLocationSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -439,14 +511,218 @@ export const DataManagementArchiveView: React.FC = () => {
 
         {/* Tabular 24-Hour Archive Records with Filtering */}
         <div className="mt-4 pt-4 border-t border-slate-800">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h4 className="text-xs font-bold text-white uppercase tracking-wider">
               Recent Archival Records Buffer ({selectedStation.history24h.length} Hours Logged)
             </h4>
-            <span className="text-[11px] font-mono text-slate-400">
-              Station ID: {selectedStation.id} ({selectedStation.code})
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-slate-400">
+                Station ID: {selectedStation.id} ({selectedStation.code})
+              </span>
+              {isDataManager ? (
+                <button
+                  id="open-archive-manual-entry-btn"
+                  type="button"
+                  onClick={() => (isArchiveFormOpen ? setIsArchiveFormOpen(false) : openArchiveForm())}
+                  className="px-3 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  {isArchiveFormOpen ? 'Close Archive Entry' : 'Manual Archival Record Entry'}
+                </button>
+              ) : (
+                <span className="px-2.5 py-1 rounded-md bg-slate-950 text-amber-300 border border-amber-500/30 text-[11px] flex items-center gap-1">
+                  <Lock className="w-3 h-3" /> Archive Entry: Data Manager Only
+                </span>
+              )}
+            </div>
           </div>
+
+          {isArchiveFormOpen && isDataManager && (
+            <form
+              id="archive-manual-entry-form"
+              onSubmit={handleSaveArchiveEntry}
+              className="mb-4 p-4 rounded-xl bg-slate-950/90 border border-blue-500/40 space-y-3"
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
+                <span className="font-bold text-white">
+                  Data Manager Archival Observation &amp; QC Curation Entry ({selectedStation.id})
+                </span>
+                <button type="button" onClick={() => setIsArchiveFormOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {archiveError && (
+                <div className="p-2.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                  {archiveError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Time Slot Label</span>
+                  <input
+                    type="text"
+                    value={archiveForm.timeLabel}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, timeLabel: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">QC Flag</span>
+                  <select
+                    value={archiveForm.qcFlag}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, qcFlag: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                  >
+                    <option value="QC-1">QC-1 (Manual Verified)</option>
+                    <option value="QC-2">QC-2 (Interpolated)</option>
+                    <option value="QC-3">QC-3 (Bias Corrected)</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Air Temp (-80..70 °C)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={archiveForm.airTemperature}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, airTemperature: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Ground Temp (°C)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={archiveForm.groundTemperature}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, groundTemperature: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Pressure (500..1100 hPa)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={archiveForm.barometricPressure}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, barometricPressure: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Wind Speed (km/h)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={archiveForm.windSpeed}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, windSpeed: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Wind Dir (0–360°)</span>
+                  <input
+                    type="number"
+                    step="1"
+                    value={archiveForm.windDirection}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, windDirection: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Solar Flux (W/m²)</span>
+                  <input
+                    type="number"
+                    step="1"
+                    value={archiveForm.sunshineWattsM2}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, sunshineWattsM2: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">24h Rain (mm)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={archiveForm.rainfall24hMm}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, rainfall24hMm: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Raw Samples (&ge;1)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={archiveForm.rawSampleCount}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, rawSampleCount: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Noise Filtered (&ge;0)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={archiveForm.filteredNoiseCount}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, filteredNoiseCount: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">QC Note</span>
+                  <input
+                    type="text"
+                    placeholder="Manual archive ingestion"
+                    value={archiveForm.archiveNote}
+                    onChange={(e) => setArchiveForm({ ...archiveForm, archiveNote: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                  />
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsArchiveFormOpen(false)}
+                  className="px-3 py-1.5 rounded bg-slate-800 text-slate-300 text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  id="save-archive-entry-btn"
+                  type="submit"
+                  disabled={isSavingArchive}
+                  className="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {isSavingArchive ? 'Appending...' : 'Append QC Archive Entry'}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="overflow-x-auto rounded-lg border border-slate-800">
             <table className="w-full text-left text-xs font-mono">

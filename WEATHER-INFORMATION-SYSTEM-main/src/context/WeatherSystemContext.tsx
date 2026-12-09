@@ -10,9 +10,12 @@ import {
   LocationSearchResult,
   CreateStationPayload,
   SelectIndianStationPayload,
-  EditStationDataPayload
+  EditStationDataPayload,
+  MaintenanceEntryPayload,
+  DataArchiveEntryPayload,
+  AdminManualEntryPayload
 } from '../types/weather';
-import { INITIAL_WEATHER_STATIONS, getCardinalDirection } from '../data/mockStations';
+import { INITIAL_WEATHER_STATIONS, getCardinalDirection, createCustomIndianStation } from '../data/mockStations';
 import { SYSTEM_USERS, INITIAL_AUDIT_LOGS, AuditLogEntry } from '../data/users';
 import { weatherApi } from '../services/weatherApi';
 
@@ -27,6 +30,9 @@ interface WeatherSystemContextType {
   switchUserRole: (role: UserRole, email?: string) => void;
   canEditStationData: (station: WeatherStation) => boolean;
   editStationData: (stationId: string, payload: EditStationDataPayload) => Promise<{ ok: boolean; error?: string }>;
+  submitMaintenanceEntry: (stationId: string, payload: MaintenanceEntryPayload) => Promise<{ ok: boolean; error?: string }>;
+  submitArchiveEntry: (stationId: string, payload: DataArchiveEntryPayload) => Promise<{ ok: boolean; error?: string }>;
+  submitAdminManualEntry: (payload: AdminManualEntryPayload) => Promise<{ ok: boolean; error?: string; message?: string }>;
   reassignStationOperator: (stationId: string, operatorEmail: string) => Promise<boolean>;
   auditLogs: AuditLogEntry[];
   stations: WeatherStation[];
@@ -82,7 +88,7 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
     message: string;
     type: 'info' | 'success' | 'warning' | 'error';
   } | null>(null);
-  const [theme, setTheme] = useState<'bright' | 'dark'>('dark');
+  const [theme, setTheme] = useState<'bright' | 'dark'>('bright');
 
   const showNotification = useCallback((message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
     setSystemNotification({ message, type });
@@ -387,6 +393,175 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
       return true;
     },
     [isBackendConnected, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
+  );
+
+  const submitMaintenanceEntry = useCallback(
+    async (stationId: string, payload: MaintenanceEntryPayload): Promise<{ ok: boolean; error?: string }> => {
+      if (isBackendConnected) {
+        const res = await weatherApi.submitMaintenanceEntry(stationId, payload);
+        if (res.ok && res.data) {
+          updateStationInState(res.data);
+          refreshAuditLogs();
+          showNotification(res.message || `Recorded hardware maintenance entry for ${stationId}.`, 'success');
+          return { ok: true };
+        }
+        if (res.error) {
+          refreshAuditLogs();
+          showNotification(res.error, 'error');
+          return { ok: false, error: res.error };
+        }
+      }
+
+      if (currentUser?.role !== 'maintenance_engineer') {
+        const msg = `Access denied: Maintenance specification entry requires Maintenance Engineer clearance (current: ${currentUser?.roleLabel}).`;
+        showNotification(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      setStations((prev) =>
+        prev.map((s) => {
+          if (s.id !== stationId) return s;
+          const nextFaults = payload.faultMessage
+            ? [
+                {
+                  id: `MNT-${Date.now().toString().slice(-5)}`,
+                  stationId,
+                  timestamp: 'Just now',
+                  subsystem: payload.faultSubsystem || 'Instruments',
+                  severity: payload.faultSeverity || 'warning',
+                  code: payload.faultCode || 'MNT-CHK',
+                  message: payload.faultMessage,
+                  resolved: false,
+                  autoMitigated: false,
+                  remediationAction: payload.remediationAction
+                },
+                ...s.faults
+              ]
+            : s.faults;
+          return { ...s, faults: nextFaults };
+        })
+      );
+      appendLocalAuditLog(`Recorded hardware maintenance entry for ${stationId}`, 'Hardware & Satellite Maintenance', 'SUCCESS');
+      showNotification(`Recorded hardware maintenance entry for ${stationId}.`, 'success');
+      return { ok: true };
+    },
+    [isBackendConnected, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
+  );
+
+  const submitArchiveEntry = useCallback(
+    async (stationId: string, payload: DataArchiveEntryPayload): Promise<{ ok: boolean; error?: string }> => {
+      if (isBackendConnected) {
+        const res = await weatherApi.submitArchiveEntry(stationId, payload);
+        if (res.ok && res.data) {
+          updateStationInState(res.data);
+          refreshAuditLogs();
+          showNotification(res.message || `Appended archival record to ${stationId}.`, 'success');
+          return { ok: true };
+        }
+        if (res.error) {
+          refreshAuditLogs();
+          showNotification(res.error, 'error');
+          return { ok: false, error: res.error };
+        }
+      }
+
+      if (currentUser?.role !== 'data_manager') {
+        const msg = `Access denied: Archival record entry requires Data Manager clearance (current: ${currentUser?.roleLabel}).`;
+        showNotification(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      setStations((prev) =>
+        prev.map((s) => {
+          if (s.id !== stationId) return s;
+          const dir = payload.windDirection ?? s.latestReading.windDirection;
+          const point: WeatherReadingPoint = {
+            ...s.latestReading,
+            timestamp: new Date().toISOString(),
+            timeLabel: `${payload.timeLabel || 'Manual'} [${payload.qcFlag || 'QC-1'}]`,
+            airTemperature: payload.airTemperature ?? s.latestReading.airTemperature,
+            groundTemperature: payload.groundTemperature ?? s.latestReading.groundTemperature,
+            barometricPressure: payload.barometricPressure ?? s.latestReading.barometricPressure,
+            windSpeed: payload.windSpeed ?? s.latestReading.windSpeed,
+            windDirection: dir,
+            windDirectionCardinal: getCardinalDirection(dir),
+            sunshineWattsM2: payload.sunshineWattsM2 ?? s.latestReading.sunshineWattsM2,
+            rainfall24hMm: payload.rainfall24hMm ?? s.latestReading.rainfall24hMm,
+            rawSampleCount: payload.rawSampleCount ?? s.latestReading.rawSampleCount,
+            filteredNoiseCount: payload.filteredNoiseCount ?? s.latestReading.filteredNoiseCount
+          };
+          return {
+            ...s,
+            history24h: [...s.history24h, point].slice(-48),
+            dataSource: `Archive Entry (${payload.qcFlag || 'QC-1'})`
+          };
+        })
+      );
+      appendLocalAuditLog(`Appended archival observation to ${stationId}`, 'Central Data Archive', 'SUCCESS');
+      showNotification(`Appended archival record to ${stationId}.`, 'success');
+      return { ok: true };
+    },
+    [isBackendConnected, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
+  );
+
+  const submitAdminManualEntry = useCallback(
+    async (payload: AdminManualEntryPayload): Promise<{ ok: boolean; error?: string; message?: string }> => {
+      if (isBackendConnected) {
+        const res = await weatherApi.submitAdminManualEntry(payload);
+        if (res.ok) {
+          if (res.data?.station) {
+            updateStationInState(res.data.station);
+            setSelectedStationId(res.data.station.id);
+          }
+          refreshAuditLogs();
+          const msg = res.message || res.data?.message || 'Administrative entry committed.';
+          showNotification(msg, 'success');
+          return { ok: true, message: msg };
+        }
+        if (res.error) {
+          refreshAuditLogs();
+          showNotification(res.error, 'error');
+          return { ok: false, error: res.error };
+        }
+      }
+
+      if (currentUser?.role !== 'system_administrator') {
+        const msg = `Access denied: Administrative governance entry requires System Administrator clearance.`;
+        showNotification(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      if (payload.entryType === 'PROVISION_STATION' && payload.stationName && payload.latitude !== undefined && payload.longitude !== undefined) {
+        const nextNum = 101 + stations.length;
+        const created = createCustomIndianStation({
+          id: `WS-${nextNum}`,
+          code: payload.stationCode,
+          name: payload.stationName,
+          state: payload.state,
+          region: payload.region,
+          terrain: payload.terrain,
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+          elevationM: payload.elevationM,
+          assignedOperatorEmail: payload.assignedOperatorEmail
+        });
+        updateStationInState(created);
+        setSelectedStationId(created.id);
+        appendLocalAuditLog(`Provisioned station ${created.id} (${created.name}) -> ${created.assignedOperatorEmail}`, 'All-India Fleet Provisioning', 'SUCCESS');
+        const msg = `Provisioned ${created.id} (${created.name}) assigned to ${created.assignedOperatorEmail}.`;
+        showNotification(msg, 'success');
+        return { ok: true, message: msg };
+      }
+
+      appendLocalAuditLog(
+        payload.auditAction || `Administrative entry (${payload.entryType})`,
+        payload.auditSubsystem || 'System Administration',
+        payload.auditStatus || 'OVERRIDE'
+      );
+      showNotification('Administrative entry committed.', 'success');
+      return { ok: true, message: 'Administrative entry committed.' };
+    },
+    [stations, isBackendConnected, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]
   );
 
   const setIsSimulating = useCallback(async (sim: boolean) => {
@@ -954,12 +1129,62 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
           return station;
         }
       }
-      showNotification('Java backend must be running to commission new Indian stations dynamically.', 'warning');
-      return null;
+
+      // Direct Cloud / Open-Meteo fallback so India city search works live on Embarko too
+      const existing = stations.find(
+        (s) =>
+          (payload.stationId && s.id === payload.stationId) ||
+          (Math.abs(s.latitude - payload.latitude) < 0.05 && Math.abs(s.longitude - payload.longitude) < 0.05) ||
+          s.name.toLowerCase() === payload.name.trim().toLowerCase()
+      );
+      if (existing) {
+        setSelectedStationId(existing.id);
+        showNotification(`Selected Indian Station: ${existing.name} (${existing.state || existing.region}).`, 'success');
+        return existing;
+      }
+
+      const nextNum = 101 + stations.length;
+      const newStation = createCustomIndianStation({
+        id: `WS-${nextNum}`,
+        name: payload.name,
+        state: payload.state,
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        elevationM: payload.elevationM,
+        assignedOperatorEmail: currentUser?.role === 'station_operator' ? currentUser.email : undefined
+      });
+
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${payload.latitude}&longitude=${payload.longitude}&current=temperature_2m,surface_pressure,wind_speed_10m,wind_direction_10m,rain,shortwave_radiation&timezone=Asia/Kolkata`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const json = await res.json();
+          const cur = json.current || {};
+          newStation.dataSource = 'Open-Meteo Live API';
+          newStation.lastWeatherSync = new Date().toISOString();
+          newStation.latestReading = {
+            ...newStation.latestReading,
+            airTemperature: +(cur.temperature_2m ?? newStation.latestReading.airTemperature).toFixed(1),
+            barometricPressure: +(cur.surface_pressure ?? newStation.latestReading.barometricPressure).toFixed(1),
+            windSpeed: +(cur.wind_speed_10m ?? newStation.latestReading.windSpeed).toFixed(1),
+            windDirection: cur.wind_direction_10m ?? 180,
+            windDirectionCardinal: getCardinalDirection(cur.wind_direction_10m ?? 180),
+            sunshineWattsM2: Math.round(cur.shortwave_radiation ?? 200)
+          };
+        }
+      } catch {
+        // Keep initialized baseline if live fetch fails
+      }
+
+      updateStationInState(newStation);
+      setSelectedStationId(newStation.id);
+      appendLocalAuditLog(`Commissioned Indian station ${newStation.id} (${newStation.name}) via Open-Meteo API`, 'All-India Fleet Provisioning', 'SUCCESS');
+      showNotification(`Selected Indian Station: ${newStation.name} (${newStation.state || 'India'}) — Live telemetry loaded.`, 'success');
+      return newStation;
     } finally {
       setIsSyncingWeather(false);
     }
-  }, [isBackendConnected, updateStationInState, refreshAuditLogs, showNotification]);
+  }, [isBackendConnected, stations, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   const indianStates = React.useMemo(() => {
     const set = new Set<string>();
@@ -980,9 +1205,25 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         return created;
       }
     }
-    showNotification('Java backend must be running to commission new persistent stations.', 'warning');
-    return null;
-  }, [isBackendConnected, updateStationInState, refreshAuditLogs, showNotification]);
+    const nextNum = 101 + stations.length;
+    const created = createCustomIndianStation({
+      id: `WS-${nextNum}`,
+      code: payload.code,
+      name: payload.name,
+      state: payload.state,
+      region: payload.region,
+      terrain: payload.terrain,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      elevationM: payload.elevationM,
+      assignedOperatorEmail: currentUser?.role === 'station_operator' ? currentUser.email : undefined
+    });
+    updateStationInState(created);
+    setSelectedStationId(created.id);
+    appendLocalAuditLog(`Commissioned Indian station ${created.id} (${created.name})`, 'All-India Fleet Provisioning', 'SUCCESS');
+    showNotification(`Commissioned station ${created.id}: ${created.name}.`, 'success');
+    return created;
+  }, [isBackendConnected, stations, currentUser, updateStationInState, refreshAuditLogs, appendLocalAuditLog, showNotification]);
 
   // Backend polling loop (when connected) OR local fallback simulation loop (when offline)
   useEffect(() => {
@@ -1185,6 +1426,9 @@ export const WeatherSystemProvider: React.FC<{ children: React.ReactNode }> = ({
         switchUserRole,
         canEditStationData,
         editStationData,
+        submitMaintenanceEntry,
+        submitArchiveEntry,
+        submitAdminManualEntry,
         reassignStationOperator,
         auditLogs,
         stations,

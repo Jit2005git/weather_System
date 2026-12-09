@@ -1,10 +1,13 @@
 package com.wis.backend.service;
 
 import com.wis.backend.data.MockStationDataLoader;
+import com.wis.backend.dto.AdminManualEntryRequest;
 import com.wis.backend.dto.CreateStationRequest;
+import com.wis.backend.dto.DataArchiveEntryRequest;
 import com.wis.backend.dto.EditStationDataRequest;
 import com.wis.backend.dto.FleetSummaryResponse;
 import com.wis.backend.dto.LocationSearchResult;
+import com.wis.backend.dto.MaintenanceEntryRequest;
 import com.wis.backend.dto.SelectIndianStationRequest;
 import com.wis.backend.model.*;
 import com.wis.backend.observer.StationTelemetryPublisher;
@@ -314,6 +317,144 @@ public class WeatherStationService implements IWeatherStationService {
                 "Reassigned station " + station.getName() + " (" + stationId + ") to " + targetOperator.getEmail(),
                 "Operator Ownership Allocation", "OVERRIDE");
         return station;
+    }
+
+    @Override
+    public synchronized WeatherStation submitMaintenanceEntry(String stationId, MaintenanceEntryRequest request, SystemUser actor) {
+        WeatherStation station = getStationById(stationId);
+        if (actor == null || !"maintenance_engineer".equalsIgnoreCase(actor.getRole())) {
+            String roleDesc = actor != null ? actor.getRoleLabel() : "Unauthenticated";
+            if (actor != null) {
+                auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                        "Blocked unauthorized maintenance specification entry on " + stationId + " (requires Maintenance Engineer)",
+                        "Hardware Maintenance Control", "WARN");
+            }
+            throw new SecurityException("Access denied: Hardware maintenance & calibration entries require Maintenance Engineer clearance (signed in as " + roleDesc + ").");
+        }
+
+        station.applyMaintenanceEntry(request, actor.getEmail());
+        stationRepository.save(station);
+        telemetryPublisher.notifyObservers(station);
+
+        auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                "Recorded hardware maintenance specification entry for " + station.getName() + " (" + stationId + ")",
+                "Hardware & Satellite Maintenance", "SUCCESS");
+        return station;
+    }
+
+    @Override
+    public synchronized WeatherStation submitArchiveEntry(String stationId, DataArchiveEntryRequest request, SystemUser actor) {
+        WeatherStation station = getStationById(stationId);
+        if (actor == null || !"data_manager".equalsIgnoreCase(actor.getRole())) {
+            String roleDesc = actor != null ? actor.getRoleLabel() : "Unauthenticated";
+            if (actor != null) {
+                auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                        "Blocked unauthorized archive observation entry on " + stationId + " (requires Data Manager)",
+                        "Central Archive Curation", "WARN");
+            }
+            throw new SecurityException("Access denied: Archival time-series data entry requires Data Manager clearance (signed in as " + roleDesc + ").");
+        }
+
+        WeatherReadingPoint archived = station.appendArchivalObservation(request, actor.getEmail());
+        stationRepository.save(station);
+
+        auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                "Appended manual QC archival record [" + archived.getTimeLabel() + "] to " + station.getName() + " (" + stationId + ")",
+                "Central Data Archive", "SUCCESS");
+        return station;
+    }
+
+    @Override
+    public synchronized Map<String, Object> submitAdminManualEntry(AdminManualEntryRequest request, SystemUser actor) {
+        if (actor == null || !"system_administrator".equalsIgnoreCase(actor.getRole())) {
+            String roleDesc = actor != null ? actor.getRoleLabel() : "Unauthenticated";
+            if (actor != null) {
+                auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                        "Blocked unauthorized administrative governance entry (requires System Administrator)",
+                        "Identity & Fleet Governance", "WARN");
+            }
+            throw new SecurityException("Access denied: Fleet & governance manual entry requires System Administrator clearance (signed in as " + roleDesc + ").");
+        }
+        if (request == null || request.getEntryType() == null || request.getEntryType().isBlank()) {
+            throw new IllegalArgumentException("entryType is required (PROVISION_STATION, UPDATE_USER_ACCESS, or LOG_AUDIT_DIRECTIVE).");
+        }
+
+        String mode = request.getEntryType().trim().toUpperCase();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("entryType", mode);
+
+        if ("PROVISION_STATION".equals(mode)) {
+            if (request.getLatitude() == null || request.getLongitude() == null) {
+                throw new IllegalArgumentException("Latitude and longitude are required to commission a station.");
+            }
+            if (request.getLatitude() < -90 || request.getLatitude() > 90 || request.getLongitude() < -180 || request.getLongitude() > 180) {
+                throw new IllegalArgumentException("Coordinates out of valid bounds (lat -90..90, lon -180..180).");
+            }
+            CreateStationRequest createReq = new CreateStationRequest();
+            createReq.setCode(request.getStationCode());
+            createReq.setName(request.getStationName());
+            createReq.setState(request.getState());
+            createReq.setRegion(request.getRegion());
+            createReq.setTerrain(request.getTerrain());
+            createReq.setLatitude(request.getLatitude());
+            createReq.setLongitude(request.getLongitude());
+            createReq.setElevationM(request.getElevationM() != null ? request.getElevationM() : 0.0);
+
+            WeatherStation created = createStation(createReq, actor);
+            if (request.getAssignedOperatorEmail() != null && !request.getAssignedOperatorEmail().isBlank()) {
+                created = reassignStationOperator(created.getId(), request.getAssignedOperatorEmail(), actor);
+            }
+            result.put("station", created);
+            result.put("message", "Provisioned station " + created.getId() + " (" + created.getName() + ") assigned to " + created.getAssignedOperatorEmail());
+            return result;
+        }
+
+        if ("UPDATE_USER_ACCESS".equals(mode)) {
+            if (request.getTargetUserEmail() == null || request.getTargetUserEmail().isBlank()) {
+                throw new IllegalArgumentException("targetUserEmail is required to update RBAC governance settings.");
+            }
+            UserAccountConfig target = userRepository.findByEmail(request.getTargetUserEmail())
+                    .orElseThrow(() -> new IllegalArgumentException("User not found: " + request.getTargetUserEmail()));
+            if (request.getClearanceLevel() != null && !request.getClearanceLevel().isBlank()) {
+                target.setClearanceLevel(request.getClearanceLevel().trim());
+            }
+            if (request.getAssignedJurisdiction() != null && !request.getAssignedJurisdiction().isBlank()) {
+                target.setAssignedJurisdiction(request.getAssignedJurisdiction().trim());
+            }
+            if (request.getUserTitle() != null && !request.getUserTitle().isBlank()) {
+                target.setTitle(request.getUserTitle().trim());
+            }
+            userRepository.save(target);
+            auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                    "Updated governance profile & clearance for " + target.getEmail() + " (" + target.getClearanceLevel() + ")",
+                    "RBAC User Governance", "OVERRIDE");
+            result.put("user", new SystemUser(
+                    target.getId(), target.getRole(), target.getRoleLabel(), target.getEmail(),
+                    target.getTitle(), target.getClearanceLevel(), target.getAssignedJurisdiction(),
+                    target.getAvatarInitials(), target.getLandingTab()));
+            result.put("message", "Updated RBAC governance settings for " + target.getEmail());
+            return result;
+        }
+
+        if ("LOG_AUDIT_DIRECTIVE".equals(mode)) {
+            if (request.getAuditAction() == null || request.getAuditAction().isBlank()) {
+                throw new IllegalArgumentException("auditAction is required to record an executive security audit directive.");
+            }
+            String sub = (request.getAuditSubsystem() != null && !request.getAuditSubsystem().isBlank())
+                    ? request.getAuditSubsystem().trim() : "Executive Fleet Compliance";
+            String status = (request.getAuditStatus() != null && !request.getAuditStatus().isBlank())
+                    ? request.getAuditStatus().trim().toUpperCase() : "OVERRIDE";
+            if (!List.of("SUCCESS", "WARN", "OVERRIDE").contains(status)) {
+                throw new IllegalArgumentException("auditStatus must be SUCCESS, WARN, or OVERRIDE.");
+            }
+            AuditLogEntry entry = auditLogService.recordLog(actor.getRole(), actor.getRoleLabel(), actor.getEmail(),
+                    request.getAuditAction().trim(), sub, status);
+            result.put("auditEntry", entry);
+            result.put("message", "Recorded administrative security directive in immutable audit trail.");
+            return result;
+        }
+
+        throw new IllegalArgumentException("Unsupported admin entryType: " + mode);
     }
 
     private void assignOperatorForStation(WeatherStation station, SystemUser actor) {

@@ -1,7 +1,10 @@
 import {
+  AdminManualEntryPayload,
   CreateStationPayload,
+  DataArchiveEntryPayload,
   EditStationDataPayload,
   LocationSearchResult,
+  MaintenanceEntryPayload,
   SelectIndianStationPayload
 } from '../types/weather';
 
@@ -38,15 +41,44 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T | 
         ...options?.headers,
       },
     });
-    if (!res.ok) {
-      console.warn(`[WIS API] HTTP ${res.status} on ${endpoint}`);
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
       return null;
     }
     const json: ApiResponse<T> = await res.json();
     return json.data;
   } catch {
-    // If backend is not running or network fails, gracefully return null
+    // If backend is not running or static SPA fallback serves HTML, return null cleanly
     return null;
+  }
+}
+
+async function sendAction<T>(
+  endpoint: string,
+  method: string,
+  payload: unknown,
+  fallbackError: string
+): Promise<{ ok: boolean; data?: T; message?: string; error?: string; status?: number }> {
+  try {
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { ok: false };
+    }
+    const json: ApiResponse<T> = await res.json();
+    if (!res.ok || !json.success) {
+      return { ok: false, status: res.status, error: json.message || fallbackError };
+    }
+    return { ok: true, status: res.status, data: json.data, message: json.message };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -71,50 +103,24 @@ export const weatherApi = {
     });
   },
 
-  async editStationData(
-    stationId: string,
-    payload: EditStationDataPayload
-  ): Promise<{ ok: boolean; data?: any; message?: string; error?: string; status?: number }> {
-    try {
-      const res = await fetch(`${API_BASE}/stations/${stationId}/data`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
-        body: JSON.stringify(payload),
-      });
-      const json: ApiResponse<any> = await res.json();
-      if (!res.ok || !json.success) {
-        return { ok: false, status: res.status, error: json.message || `HTTP ${res.status} forbidden` };
-      }
-      return { ok: true, status: res.status, data: json.data, message: json.message };
-    } catch {
-      return { ok: false };
-    }
+  async editStationData(stationId: string, payload: EditStationDataPayload) {
+    return sendAction<any>(`/stations/${stationId}/data`, 'PATCH', payload, 'Forbidden: Cannot edit station telemetry');
   },
 
-  async reassignStationOperator(
-    stationId: string,
-    operatorEmail: string
-  ): Promise<{ ok: boolean; data?: any; error?: string }> {
-    try {
-      const res = await fetch(`${API_BASE}/stations/${stationId}/operator`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
-        body: JSON.stringify({ operatorEmail }),
-      });
-      const json: ApiResponse<any> = await res.json();
-      if (!res.ok || !json.success) {
-        return { ok: false, error: json.message || 'Failed to reassign station operator' };
-      }
-      return { ok: true, data: json.data };
-    } catch {
-      return { ok: false };
-    }
+  async reassignStationOperator(stationId: string, operatorEmail: string) {
+    return sendAction<any>(`/stations/${stationId}/operator`, 'PATCH', { operatorEmail }, 'Failed to reassign station operator');
+  },
+
+  async submitMaintenanceEntry(stationId: string, payload: MaintenanceEntryPayload) {
+    return sendAction<any>(`/stations/${stationId}/maintenance/entry`, 'POST', payload, 'Rejected maintenance entry');
+  },
+
+  async submitArchiveEntry(stationId: string, payload: DataArchiveEntryPayload) {
+    return sendAction<any>(`/stations/${stationId}/archive/entry`, 'POST', payload, 'Rejected archive entry');
+  },
+
+  async submitAdminManualEntry(payload: AdminManualEntryPayload) {
+    return sendAction<any>('/admin/manual-entry', 'POST', payload, 'Rejected administrative entry');
   },
 
   async switchActiveInstrument(stationId: string, instrumentType: string, targetId: string) {
@@ -217,6 +223,10 @@ export const weatherApi = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        return { ok: false };
+      }
       const json: ApiResponse<{ token: string; user: any; message: string }> = await res.json();
       if (!res.ok || !json.success) {
         return { ok: false, error: json.message || 'Authentication failed' };
